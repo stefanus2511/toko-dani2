@@ -1,15 +1,21 @@
 // Service Worker Toko Dani PWA
 // Versi cache & nama cache
-const CACHE_NAME = 'toko-dani-v1';
+const CACHE_NAME = 'toko-dani-v6';
 const OFFLINE_URL = './index.html';
 
 // Daftar aset utama aplikasi yang di-precache agar dapat berjalan 100% offline
 const STATIC_ASSETS = [
   './',
   './index.html',
+  './ai-trainer.html',
+  './ai-vision.js',
   './styles.css',
   './app.js',
+  './offline-db.js',
+  './sync.js',
+  './pwa.js',
   './manifest.webmanifest',
+  './icons/icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon.svg',
@@ -70,7 +76,12 @@ self.addEventListener('fetch', (event) => {
       url.origin.includes('fonts.gstatic.com') ||
       url.origin.includes('cdn.tailwindcss.com') ||
       url.origin.includes('cdn.jsdelivr.net') ||
-      url.origin.includes('unpkg.com')) {
+      url.origin.includes('unpkg.com') ||
+      url.origin.includes('esm.sh') ||
+      url.origin.includes('cdn.pyke.io') ||
+      url.origin.includes('storage.googleapis.com') ||
+      url.origin.includes('tfhub.dev') ||
+      url.origin.includes('huggingface.co')) {
     event.respondWith(
       caches.match(req).then((cachedResponse) => {
         if (cachedResponse) return cachedResponse;

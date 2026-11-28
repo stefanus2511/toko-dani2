@@ -26,6 +26,7 @@ import {
   getAllOfflineTransactions,
   getPendingOfflineTransactions,
   getPendingCount,
+  deleteOfflineTransaction,
   cacheProductsLocally,
   getCachedProductsLocally,
 } from "./offline-db.js";
@@ -41,6 +42,22 @@ import {
   isRunningStandalone,
   getOnlineStatus,
 } from "./pwa.js";
+import {
+  loadAiDataset as loadAiDatasetFromDb,
+  saveAiPhoto,
+  deleteAiPhoto,
+  deleteAiPhotosForProduct,
+  ensureMobileNetLoaded,
+  ensureYoloLoaded,
+  extractEmbedding,
+  trainDatasetEmbeddings,
+  buildProductPrototypes,
+  matchEmbeddingToPrototypes,
+  compressImageDataUrl,
+  captureCompressedPhotoFromVideo,
+  drawScannerHud,
+  playScanBeep,
+} from "./ai-vision.js";
 
 // Firebase Configuration
 const firebaseConfig = {
@@ -56,6 +73,94 @@ const firebaseConfig = {
 const firebaseApp = initializeApp(firebaseConfig);
 const db = getFirestore(firebaseApp);
 const auth = getAuth(firebaseApp);
+
+// Palet Tema Tampilan Toko Dani
+const THEMES = {
+  emerald: {
+    id: "emerald",
+    name: "Hijau Segar (Default)",
+    primary: "#00652c",
+    primaryContainer: "#15803d",
+    badgeBg: "#dcfce7",
+    badgeText: "#14532d",
+    dotColor: "#00652c",
+  },
+  ocean: {
+    id: "ocean",
+    name: "Biru Samudra",
+    primary: "#0369a1",
+    primaryContainer: "#0284c7",
+    badgeBg: "#e0f2fe",
+    badgeText: "#075985",
+    dotColor: "#0284c7",
+  },
+  indigo: {
+    id: "indigo",
+    name: "Ungu Modern",
+    primary: "#4f46e5",
+    primaryContainer: "#6366f1",
+    badgeBg: "#e0e7ff",
+    badgeText: "#3730a3",
+    dotColor: "#6366f1",
+  },
+  warm: {
+    id: "warm",
+    name: "Kopi & Moka",
+    primary: "#854d0e",
+    primaryContainer: "#a16207",
+    badgeBg: "#fef9c3",
+    badgeText: "#713f12",
+    dotColor: "#a16207",
+  },
+  ruby: {
+    id: "ruby",
+    name: "Merah Marun",
+    primary: "#991b1b",
+    primaryContainer: "#b91c1c",
+    badgeBg: "#fee2e2",
+    badgeText: "#7f1d1d",
+    dotColor: "#dc2626",
+  },
+  slate: {
+    id: "slate",
+    name: "Gelap Elegan",
+    primary: "#334155",
+    primaryContainer: "#475569",
+    badgeBg: "#f1f5f9",
+    badgeText: "#1e293b",
+    dotColor: "#475569",
+  },
+};
+
+// Terapkan tema ke CSS Variables
+function applyTheme(themeId, customColor = null) {
+  const theme = THEMES[themeId] || THEMES.emerald;
+  const primary = customColor || theme.primary;
+  const primaryContainer = customColor || theme.primaryContainer;
+  const badgeBg = customColor ? "#f3f4f6" : theme.badgeBg;
+  const badgeText = customColor ? primary : theme.badgeText;
+
+  document.documentElement.style.setProperty("--color-primary", primary);
+  document.documentElement.style.setProperty("--color-primary-container", primaryContainer);
+  document.documentElement.style.setProperty("--color-badge-bg", badgeBg);
+  document.documentElement.style.setProperty("--color-badge-text", badgeText);
+
+  // Perbarui theme-color meta tag untuk mobile browser bar
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute("content", primary);
+
+  localStorage.setItem("tokodani_theme", themeId);
+  if (customColor) {
+    localStorage.setItem("tokodani_custom_color", customColor);
+  } else {
+    localStorage.removeItem("tokodani_custom_color");
+  }
+}
+
+// Inisialisasi tema saat aplikasi pertama kali dimuat
+const savedThemeId = localStorage.getItem("tokodani_theme") || "emerald";
+const savedCustomColor = localStorage.getItem("tokodani_custom_color");
+applyTheme(savedThemeId, savedCustomColor);
 
 // DOM Helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -121,10 +226,17 @@ const todayStart = () => {
 };
 
 const asDate = (value) =>
-  value?.toDate ? value.toDate() : value instanceof Date ? value : new Date(value || Date.now());
+  value?.toDate
+    ? value.toDate()
+    : value instanceof Date
+      ? value
+      : new Date(value || Date.now());
 
 const monthOptions = () => {
-  const formatter = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric" });
+  const formatter = new Intl.DateTimeFormat("id-ID", {
+    month: "long",
+    year: "numeric",
+  });
   return Array.from({ length: 12 }, (_, index) => {
     const date = new Date();
     date.setDate(1);
@@ -141,19 +253,31 @@ const isInActivePeriod = (value) => {
   if (Number.isNaN(date.getTime())) return false;
   if (state.periodMode === "today") return date >= todayStart();
   if (state.customSubmode === "single") {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}` === state.singleDate;
+    return (
+      `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}` ===
+      state.singleDate
+    );
   }
   if (state.customSubmode === "range") {
     const start = new Date(`${state.rangeStart}T00:00:00`);
     const end = new Date(`${state.rangeEnd}T23:59:59.999`);
     return date >= start && date <= end;
   }
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}` === state.filterMonth;
+  return (
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}` ===
+    state.filterMonth
+  );
 };
 
 const activeReportData = () => ({
-  transactions: state.transactions.filter((transaction) => transaction.status !== "dibatalkan" && isInActivePeriod(transaction.createdAt)),
-  expenses: state.expenses.filter((expense) => isInActivePeriod(expense.createdAt)),
+  transactions: state.transactions.filter(
+    (transaction) =>
+      transaction.status !== "dibatalkan" &&
+      isInActivePeriod(transaction.createdAt),
+  ),
+  expenses: state.expenses.filter((expense) =>
+    isInActivePeriod(expense.createdAt),
+  ),
 });
 
 // Starter products (empty by default for clean production use)
@@ -161,7 +285,8 @@ const DEFAULT_PRODUCTS = [];
 
 // Application State
 const state = {
-  page: "kasir", // 'kasir' | 'tambah-barang' | 'stok-barang' | 'keuangan'
+  page: "kasir", // 'kasir' | 'tambah-barang' | 'stok-barang' | 'keuangan' | 'pengaturan'
+  settingsTab: "tampilan", // 'tampilan' | 'toko' | 'data'
   products: [],
   categories: ["Sembako", "Minuman", "Snack", "Sabun & Cuci", "Lain-lain"],
   transactions: [],
@@ -172,6 +297,8 @@ const state = {
     address: "",
     phone: "",
     receiptFooter: "Terima kasih telah berbelanja di Toko Dani",
+    themeId: savedThemeId,
+    customColor: savedCustomColor || "",
   },
   cart: [],
   search: "",
@@ -184,6 +311,15 @@ const state = {
   scannerStream: null,
   scannerFrame: 0,
   scannerControls: null,
+  yoloModel: null,
+  yoloFrame: 0,
+  yoloBusy: false,
+  aiDataset: [],
+  aiPrototypes: [],
+  aiCooldowns: {},
+  aiConsecutiveMatch: { productId: null, count: 0 },
+  scannerContinuous: false,
+  aiAutoLearn: localStorage.getItem("tokodani_ai_auto_learn") !== "false",
   // PWA & Offline State
   isOnline: navigator.onLine,
   pendingOfflineCount: 0,
@@ -235,7 +371,10 @@ async function loadAll() {
       const [prodDocs, transDocs, expDocs, moveDocs] = vals;
 
       state.products = prodDocs.docs.map((d) => ({ id: d.id, ...d.data() }));
-      state.transactions = transDocs.docs.map((d) => ({ id: d.id, ...d.data() }));
+      state.transactions = transDocs.docs.map((d) => ({
+        id: d.id,
+        ...d.data(),
+      }));
       state.expenses = expDocs.docs.map((d) => ({ id: d.id, ...d.data() }));
       state.stockMovements = moveDocs.docs.map((d) => ({
         id: d.id,
@@ -250,10 +389,13 @@ async function loadAll() {
       const st = await getDoc(doc(db, "settings", "main"));
       if (st.exists()) {
         state.settings = { ...state.settings, ...st.data() };
+        if (state.settings.themeId) {
+          applyTheme(state.settings.themeId, state.settings.customColor || null);
+        }
       }
     } else {
       // 2. Jika offline, muat produk dari cache IndexedDB
-      console.log('[App] Mode Offline: Memuat produk dari IndexedDB');
+      console.log("[App] Mode Offline: Memuat produk dari IndexedDB");
       const cached = await getCachedProductsLocally();
       if (cached && cached.length) {
         state.products = cached;
@@ -269,6 +411,7 @@ async function loadAll() {
   } finally {
     // Muat antrean transaksi offline dari IndexedDB
     await updateOfflineTransactionsStatus();
+  await loadAiDataset();
 
     // Jika online dan ada antrean transaksi, picu sinkronisasi otomatis
     if (navigator.onLine && state.pendingOfflineCount > 0) {
@@ -292,7 +435,8 @@ async function updateOfflineTransactionsStatus() {
     const all = await getAllOfflineTransactions();
     state.offlineTransactions = all;
     state.pendingOfflineCount = all.filter(
-      (t) => t.syncStatus === "Menunggu dikirim" || t.syncStatus === "Gagal dikirim",
+      (t) =>
+        t.syncStatus === "Menunggu dikirim" || t.syncStatus === "Gagal dikirim",
     ).length;
   } catch (err) {
     console.warn("[App] Gagal membaca status antrean offline:", err);
@@ -314,6 +458,8 @@ function updateTopBar() {
     "tambah-barang": "Tambah Barang",
     "stok-barang": "Stok Barang",
     keuangan: "Keuangan & Laporan",
+    pengaturan: "Pengaturan Toko",
+    "dataset-ai": "Dataset AI",
   };
   if (pageTitleEl) pageTitleEl.textContent = titles[state.page] || "Kasir";
 
@@ -329,13 +475,16 @@ function updateTopBar() {
       netBadge.className =
         "px-2 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 transition-colors cursor-pointer shadow-2xs";
       netBadge.title = "Status Jaringan: Online (Klik untuk lihat antrean)";
-      netDot.className = "inline-block w-2 h-2 rounded-full bg-emerald-500 transition-colors";
+      netDot.className =
+        "inline-block w-2 h-2 rounded-full bg-emerald-500 transition-colors";
       netText.textContent = "Online";
     } else {
       netBadge.className =
         "px-2 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-300 transition-colors cursor-pointer shadow-2xs";
-      netBadge.title = "Status Jaringan: Offline (Transaksi disimpan ke perangkat)";
-      netDot.className = "inline-block w-2 h-2 rounded-full bg-amber-500 animate-pulse transition-colors";
+      netBadge.title =
+        "Status Jaringan: Offline (Transaksi disimpan ke perangkat)";
+      netDot.className =
+        "inline-block w-2 h-2 rounded-full bg-amber-500 animate-pulse transition-colors";
       netText.textContent = "Offline";
     }
   }
@@ -361,31 +510,277 @@ function updateTopBar() {
     }
   }
 
-  $$("#bottom-nav .nav-tab-item").forEach((a) => {
-    const active = a.dataset.path === state.page;
-    a.classList.toggle("active", active);
-  });
-
-  $$(".desktop-nav-item").forEach((btn) => {
-    const active = btn.dataset.path === state.page;
-    btn.classList.toggle("active", active);
-    if (active) {
-      btn.className =
-        "desktop-nav-item active px-3.5 py-1.5 rounded-full text-[12.5px] font-bold bg-primary text-on-primary shadow-xs flex items-center gap-1.5 transition-all cursor-pointer";
+  // Tampilkan / Sembunyikan Tombol Kembali di Header
+  const backBtn = $("#btn-back-header");
+  const logoEl = $("#header-app-logo");
+  if (backBtn) {
+    if (state.page === "pengaturan") {
+      backBtn.classList.remove("hidden");
+      if (logoEl) logoEl.classList.add("hidden");
     } else {
-      btn.className =
-        "desktop-nav-item px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-sand/80 flex items-center gap-1.5 transition-all cursor-pointer";
+      backBtn.classList.add("hidden");
+      if (logoEl) logoEl.classList.remove("hidden");
     }
-  });
+  }
+
+  // Pengaturan Tampilan Navigasi Mobile (Bawah)
+  const navMain = $("#nav-mode-main");
+  const navSettings = $("#nav-mode-settings");
+  if (navMain && navSettings) {
+    if (state.page === "pengaturan") {
+      navMain.classList.add("hidden");
+      navMain.classList.remove("flex");
+      navSettings.classList.remove("hidden");
+      navSettings.classList.add("flex");
+      // Update item aktif di mobile bottom nav pengaturan
+      navSettings.querySelectorAll(".nav-tab-item").forEach((a) => {
+        const active = a.dataset.settingTab === state.settingsTab;
+        a.classList.toggle("active", active);
+      });
+    } else {
+      navSettings.classList.add("hidden");
+      navSettings.classList.remove("flex");
+      navMain.classList.remove("hidden");
+      navMain.classList.add("flex");
+      navMain.querySelectorAll(".nav-tab-item").forEach((a) => {
+        const active = a.dataset.path === state.page;
+        a.classList.toggle("active", active);
+      });
+    }
+  }
+
+  // Pengaturan Tampilan Navigasi Desktop (Atas)
+  const desktopNavMain = $("#desktop-nav");
+  const desktopNavSettings = $("#desktop-nav-settings");
+  if (desktopNavMain && desktopNavSettings) {
+    if (state.page === "pengaturan") {
+      desktopNavMain.style.display = "none";
+      desktopNavSettings.style.display = ""; // Mengikuti CSS media query
+      desktopNavSettings.querySelectorAll(".desktop-setting-item").forEach((btn) => {
+        const active = btn.dataset.settingTab === state.settingsTab;
+        btn.classList.toggle("active", active);
+        if (active) {
+          btn.className =
+            "desktop-setting-item active px-3.5 py-1.5 rounded-full text-[12.5px] font-bold bg-primary text-on-primary shadow-xs flex items-center gap-1.5 transition-all cursor-pointer";
+        } else {
+          btn.className =
+            "desktop-setting-item px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-sand/80 flex items-center gap-1.5 transition-all cursor-pointer";
+        }
+      });
+    } else {
+      desktopNavSettings.style.display = "none";
+      desktopNavMain.style.display = ""; // Mengikuti CSS media query
+      desktopNavMain.querySelectorAll(".desktop-nav-item").forEach((btn) => {
+        const active = btn.dataset.path === state.page;
+        btn.classList.toggle("active", active);
+        if (active) {
+          btn.className =
+            "desktop-nav-item active px-3.5 py-1.5 rounded-full text-[12.5px] font-bold bg-primary text-on-primary shadow-xs flex items-center gap-1.5 transition-all cursor-pointer";
+        } else {
+          btn.className =
+            "desktop-nav-item px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-sand/80 flex items-center gap-1.5 transition-all cursor-pointer";
+        }
+      });
+    }
+  }
 }
+
+// Handler Kembali dari Halaman Pengaturan ke Halaman Sebelumnya / Kasir
+window.kembaliDariPengaturan = () => {
+  window.pindahHalaman(state.previousPage || "kasir");
+};
 
 // Switch Page
 window.pindahHalaman = (path) => {
   if (state.page === path) return;
+  if (state.page !== "pengaturan") {
+    state.previousPage = state.page;
+  }
   state.page = path;
   updateTopBar();
   render();
   window.scrollTo({ top: 0, behavior: "smooth" });
+};
+
+// ========================================================
+// DATASET AI (foto produk + pelatihan fitur MobileNet)
+// ========================================================
+async function loadAiDataset() {
+  state.aiDataset = await loadAiDatasetFromDb();
+  state.aiPrototypes = buildProductPrototypes(state.aiDataset);
+}
+
+function renderDatasetAi() {
+  const grouped = state.aiDataset.reduce((groups, photo) => {
+    (groups[photo.productId] ||= {
+      id: photo.productId,
+      name: photo.productName,
+      photos: [],
+    }).photos.push(photo);
+    return groups;
+  }, {});
+  const products = state.products.length
+    ? state.products
+    : [{ id: "manual", name: "Produk baru (isi nama manual)" }];
+  const trainedCount = state.aiDataset.filter(
+    (p) => Array.isArray(p.embedding) && p.embedding.length,
+  ).length;
+  const untrainedCount = state.aiDataset.length - trainedCount;
+
+  return `
+    <section class="flex flex-col gap-3 pb-5 max-w-4xl mx-auto w-full">
+      <div class="bg-surface-cream rounded-2xl p-4 border border-border-warm-subtle shadow-xs flex flex-col gap-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start gap-2.5">
+            <div class="w-10 h-10 rounded-xl bg-green-badge-bg text-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[23px]">psychology</span>
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-[16px] font-extrabold text-text-primary-ink">Dataset AI Produk</h2>
+                <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                  !state.aiDataset.length
+                    ? "bg-surface-sand text-text-muted-ink"
+                    : untrainedCount > 0
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-green-badge-bg text-green-badge-text"
+                }">
+                  ${
+                    !state.aiDataset.length
+                      ? "Belum Ada Foto"
+                      : untrainedCount > 0
+                        ? `${untrainedCount} Foto Belum Dilatih`
+                        : `AI Siap (${state.aiPrototypes.length} produk ✓)`
+                  }
+                </span>
+              </div>
+              <p class="text-[12px] text-text-muted-ink mt-0.5">
+                Latih AI mengenali kemasan barang yang sering dibeli. Jika AI belum yakin, kamera otomatis memakai mode Barcode.
+              </p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2 shrink-0">
+            <a href="./ai-trainer.html" class="h-10 px-3.5 rounded-xl bg-surface-sand hover:bg-surface-container-warm border border-border-warm text-text-primary-ink text-[12px] font-bold flex items-center gap-1.5 transition-all">
+              <span class="material-symbols-outlined text-[17px] text-primary">open_in_new</span>
+              <span>Halaman Pelatih Kamera</span>
+            </a>
+            <button type="button" onclick="window.latihDatasetAi()" id="btn-latih-ai-app" class="h-10 px-4 rounded-xl bg-primary text-on-primary hover:opacity-95 text-[12px] font-bold flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 transition-all">
+              <span class="material-symbols-outlined text-[17px]">model_training</span>
+              <span>Latih AI Sekarang</span>
+            </button>
+          </div>
+        </div>
+
+        <form class="flex flex-col gap-2 pt-2 border-t border-border-warm-subtle" onsubmit="event.preventDefault(); window.tambahFotoDataset();">
+          <label class="text-[12px] font-bold text-text-primary-ink">Pilih Produk untuk Tambah Foto
+            <select id="ai-product-select" required class="mt-1 w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px]">
+              ${products.map((p) => `<option value="${esc(p.id)}" data-name="${esc(p.name)}">${esc(p.name)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="flex items-center justify-center h-24 rounded-xl border-2 border-dashed border-primary/40 bg-primary/5 text-primary cursor-pointer hover:bg-primary/10 transition-colors">
+            <input id="ai-photo-input" type="file" accept="image/*" multiple class="hidden" onchange="window.tambahFotoDataset()">
+            <span class="flex flex-col items-center gap-1 text-[12px] font-bold"><span class="material-symbols-outlined text-[25px]">add_a_photo</span>Upload Foto Produk dari Galeri</span>
+          </label>
+        </form>
+        <p class="text-[11px] text-text-muted-ink">Saran: gunakan halaman <b>Halaman Pelatih Kamera</b> untuk memfoto langsung barang dengan kamera (5–10 sudut), lalu klik <b>Latih AI Sekarang</b>.</p>
+      </div>
+      ${
+        Object.values(grouped).length
+          ? Object.values(grouped)
+              .map((group) => {
+                const trainedInGroup = group.photos.filter(
+                  (p) => Array.isArray(p.embedding) && p.embedding.length,
+                ).length;
+                return `
+        <div class="bg-surface-cream rounded-2xl p-3 border border-border-warm-subtle shadow-xs">
+          <div class="flex items-center justify-between mb-2">
+            <div>
+              <h3 class="text-[13px] font-extrabold">${esc(group.name)}</h3>
+              <span class="text-[11px] font-semibold ${trainedInGroup === group.photos.length ? "text-primary" : "text-amber-700"}">
+                ${trainedInGroup}/${group.photos.length} foto terlatih
+              </span>
+            </div>
+            <span class="text-[11px] font-bold text-primary">${group.photos.length} foto</span>
+          </div>
+          <div class="grid grid-cols-3 sm:grid-cols-5 gap-2">${group.photos
+            .map(
+              (photo) =>
+                `<div class="relative aspect-square rounded-lg overflow-hidden bg-surface-sand border ${Array.isArray(photo.embedding) ? "border-primary/40" : "border-amber-400"}"><img src="${photo.dataUrl}" alt="${esc(group.name)}" class="w-full h-full object-cover"><button type="button" onclick="window.hapusFotoDataset('${esc(photo.id)}')" class="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"><span class="material-symbols-outlined text-[14px]">close</span></button></div>`,
+            )
+            .join("")}</div>
+        </div>`;
+              })
+              .join("")
+          : `<div class="text-center py-10 text-text-muted-ink text-[12px]">Belum ada foto dataset. Pilih produk lalu upload foto atau buka Halaman Pelatih Kamera.</div>`
+      }
+    </section>`;
+}
+
+window.tambahFotoDataset = async () => {
+  const input = $("#ai-photo-input");
+  const select = $("#ai-product-select");
+  if (!input?.files?.length || !select) return;
+  const option = select.options[select.selectedIndex];
+  let count = 0;
+  for (const file of [...input.files]) {
+    if (!file.type.startsWith("image/")) continue;
+    const rawUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const dataUrl = await compressImageDataUrl(rawUrl, 480);
+    const photo = {
+      id: `ai-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      productId: select.value,
+      productName: option.dataset.name || option.textContent,
+      dataUrl,
+      embedding: null,
+      createdAt: Date.now(),
+    };
+    await saveAiPhoto(photo);
+    state.aiDataset.push(photo);
+    count++;
+  }
+  state.aiPrototypes = buildProductPrototypes(state.aiDataset);
+  toast(`${count} foto tersimpan! Klik "Latih AI Sekarang" agar dikenali kamera.`);
+  render();
+};
+
+window.latihDatasetAi = async () => {
+  if (!state.aiDataset.length) {
+    return alert("Belum ada foto barang di dataset. Tambahkan foto terlebih dahulu.");
+  }
+  const btn = $("#btn-latih-ai-app");
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="material-symbols-outlined text-[17px] animate-spin">progress_activity</span><span>Melatih AI...</span>`;
+  }
+  toast("Memuat model AI & melatih foto produk...", "psychology");
+  try {
+    state.aiDataset = await trainDatasetEmbeddings(state.aiDataset, (done, total) => {
+      if (btn) btn.innerHTML = `<span class="material-symbols-outlined text-[17px] animate-spin">progress_activity</span><span>Melatih ${done}/${total}...</span>`;
+    });
+    state.aiPrototypes = buildProductPrototypes(state.aiDataset);
+    playScanBeep("ai");
+    toast(`AI siap! ${state.aiPrototypes.length} produk berhasil dilatih.`);
+    render();
+  } catch (err) {
+    alert("Gagal melatih AI: " + err.message + "\nPastikan internet aktif saat pertama kali memuat model AI.");
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `<span class="material-symbols-outlined text-[17px]">model_training</span><span>Latih AI Sekarang</span>`;
+    }
+  }
+};
+
+window.hapusFotoDataset = async (id) => {
+  await deleteAiPhoto(id);
+  state.aiDataset = state.aiDataset.filter((photo) => photo.id !== id);
+  state.aiPrototypes = buildProductPrototypes(state.aiDataset);
+  render();
 };
 
 // ========================================================
@@ -711,7 +1106,9 @@ function renderKasir() {
         <!-- TOMBOL AKSI UTAMA -->
         <div class="flex flex-col gap-1.5 pt-0.5 pb-2">
           <button id="btn-proses-bayar" class="w-full h-11 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-[14.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer ${
-            !state.cart.length || state.busy ? "opacity-60 cursor-not-allowed" : ""
+            !state.cart.length || state.busy
+              ? "opacity-60 cursor-not-allowed"
+              : ""
           }" type="button" onclick="window.prosesPembayaran()" ${!state.cart.length || state.busy ? "disabled" : ""}>
             <span class="material-symbols-outlined text-[19px]">check_circle</span>
             <span id="label-bayar-btn">${state.busy ? "Memproses..." : `Bayar ${money(grand)}`}</span>
@@ -837,7 +1234,8 @@ window.setUangDiterima = (val) => {
 };
 
 window.formatNominalInput = (input) => {
-  const cursorFromEnd = input.value.length - (input.selectionStart || input.value.length);
+  const cursorFromEnd =
+    input.value.length - (input.selectionStart || input.value.length);
   input.value = formatInputNumber(input.value);
   const pos = Math.max(0, input.value.length - cursorFromEnd);
   input.setSelectionRange(pos, pos);
@@ -853,12 +1251,16 @@ window.prosesPembayaran = async () => {
     const product = state.products.find((p) => p.id === item.id);
     if (!product) {
       state.busy = false;
-      return alert(`Transaksi dibatalkan: data barang ${item.name} tidak ditemukan.`);
+      return alert(
+        `Transaksi dibatalkan: data barang ${item.name} tidak ditemukan.`,
+      );
     }
     const available = totalStock(product);
     if (available < num(item.qty)) {
       state.busy = false;
-      return alert(`Transaksi dibatalkan: stok ${item.name} tidak cukup. Tersedia ${available}, diminta ${item.qty}.`);
+      return alert(
+        `Transaksi dibatalkan: stok ${item.name} tidak cukup. Tersedia ${available}, diminta ${item.qty}.`,
+      );
     }
   }
 
@@ -914,21 +1316,29 @@ window.prosesPembayaran = async () => {
     try {
       const transactionRef = doc(collection(db, "transactions"));
       await runTransaction(db, async (tx) => {
-        const productRefs = state.cart.map((item) => doc(db, "products", item.id));
-        const snapshots = await Promise.all(productRefs.map((ref) => tx.get(ref)));
+        const productRefs = state.cart.map((item) =>
+          doc(db, "products", item.id),
+        );
+        const snapshots = await Promise.all(
+          productRefs.map((ref) => tx.get(ref)),
+        );
         const nextStock = new Map();
 
         snapshots.forEach((snapshot, index) => {
           const item = state.cart[index];
           if (!snapshot.exists()) {
-            const stockError = new Error(`Barang ${item.name} tidak ditemukan di server.`);
+            const stockError = new Error(
+              `Barang ${item.name} tidak ditemukan di server.`,
+            );
             stockError.code = "INSUFFICIENT_STOCK";
             throw stockError;
           }
           const product = snapshot.data();
           const available = num(product.display) + num(product.warehouse);
           if (available < item.qty) {
-            const stockError = new Error(`Stok ${item.name} tidak cukup. Tersedia ${available}, diminta ${item.qty}.`);
+            const stockError = new Error(
+              `Stok ${item.name} tidak cukup. Tersedia ${available}, diminta ${item.qty}.`,
+            );
             stockError.code = "INSUFFICIENT_STOCK";
             throw stockError;
           }
@@ -941,7 +1351,10 @@ window.prosesPembayaran = async () => {
         });
 
         nextStock.forEach((stock, id) => {
-          tx.update(doc(db, "products", id), { ...stock, updatedAt: serverTimestamp() });
+          tx.update(doc(db, "products", id), {
+            ...stock,
+            updatedAt: serverTimestamp(),
+          });
         });
         tx.set(transactionRef, {
           ...transData,
@@ -987,7 +1400,10 @@ window.prosesPembayaran = async () => {
         render();
         return alert(`Transaksi dibatalkan: ${err.message}`);
       }
-      console.warn("[Pembayaran Online Gagal, Mengalihkan ke Mode Offline]:", err);
+      console.warn(
+        "[Pembayaran Online Gagal, Mengalihkan ke Mode Offline]:",
+        err,
+      );
       // Jika proses online gagal di tengah jalan, fallback simpan ke IndexedDB offline
     }
   }
@@ -999,7 +1415,9 @@ window.prosesPembayaran = async () => {
       if (product && totalStock(product) < item.qty) {
         state.busy = false;
         render();
-        return alert(`Transaksi dibatalkan: stok ${item.name} tidak cukup. Tersedia ${totalStock(product)}.`);
+        return alert(
+          `Transaksi dibatalkan: stok ${item.name} tidak cukup. Tersedia ${totalStock(product)}.`,
+        );
       }
     }
     // Simpan ke IndexedDB dengan status "Menunggu dikirim"
@@ -1220,8 +1638,11 @@ window.recalculateMargin = () => {
 
   if (!costInput || !sellInput || !profitDisplay) return;
 
-  const cost = parseFloat(costInput.value) || 0;
-  const sell = parseFloat(sellInput.value) || 0;
+  // Input nominal memakai titik sebagai pemisah ribuan (contoh: 5.000).
+  // Gunakan parser nominal yang sama dengan penyimpanan data agar titik tidak
+  // dibaca parseFloat sebagai pemisah desimal.
+  const cost = num(costInput.value);
+  const sell = num(sellInput.value);
   const profit = sell - cost;
 
   if (cost > 0 && sell > 0) {
@@ -1345,8 +1766,8 @@ window.editBarang = (id) => {
         </div>
         <form onsubmit="event.preventDefault(); window.simpanEditBarang('${esc(id)}');" class="flex flex-col gap-3">
           <label class="text-[12px] font-semibold">Nama Barang<input id="edit-product-name" required value="${esc(product.name)}" class="mt-1 w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px]"></label>
-          <label class="text-[12px] font-semibold">Kode / Barcode<div class="mt-1 flex gap-1.5"><input id="edit-product-code" value="${esc(product.code || '')}" class="w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px] font-mono"><button type="button" onclick="window.startBarcodeScanner('edit-product-code')" class="h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-primary text-[12px] font-semibold flex items-center gap-1 shrink-0"><span class="material-symbols-outlined text-[16px]">barcode_scanner</span><span>Scan</span></button></div></label>
-          <label class="text-[12px] font-semibold">Kategori<select id="edit-product-category" class="mt-1 w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px]">${state.categories.map((c) => `<option value="${esc(c)}" ${c === (product.category || 'Lain-lain') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+          <label class="text-[12px] font-semibold">Kode / Barcode<div class="mt-1 flex gap-1.5"><input id="edit-product-code" value="${esc(product.code || "")}" class="w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px] font-mono"><button type="button" onclick="window.startBarcodeScanner('edit-product-code')" class="h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-primary text-[12px] font-semibold flex items-center gap-1 shrink-0"><span class="material-symbols-outlined text-[16px]">barcode_scanner</span><span>Scan</span></button></div></label>
+          <label class="text-[12px] font-semibold">Kategori<select id="edit-product-category" class="mt-1 w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px]">${state.categories.map((c) => `<option value="${esc(c)}" ${c === (product.category || "Lain-lain") ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
           <div class="grid grid-cols-2 gap-2">
             <label class="text-[12px] font-semibold">Harga Modal<input id="edit-buy-price" required value="${formatInputNumber(product.buyPrice)}" inputmode="numeric" oninput="window.formatNominalInput(this)" class="mt-1 w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px] font-bold"></label>
             <label class="text-[12px] font-semibold">Harga Jual<input id="edit-sell-price" required value="${formatInputNumber(product.sellPrice)}" inputmode="numeric" oninput="window.formatNominalInput(this)" class="mt-1 w-full h-10 px-3 rounded-lg bg-surface-sand border border-border-warm text-[13px] font-bold"></label>
@@ -1365,15 +1786,35 @@ window.simpanEditBarang = async (id) => {
   const category = $("#edit-product-category")?.value || "Lain-lain";
   const buyPrice = num($("#edit-buy-price")?.value);
   const sellPrice = num($("#edit-sell-price")?.value);
-  const cleanName = name.trim(), cleanCode = code.trim();
-  if (!cleanName || buyPrice < 0 || sellPrice < 0) return alert("Data barang tidak valid.");
-  if (state.products.some((p) => p.id !== id && cleanCode && String(p.code || "").trim() === cleanCode)) return alert("Barcode tersebut sudah dipakai barang lain.");
-  const changes = { name: cleanName, code: cleanCode, category, buyPrice, sellPrice, updatedAt: serverTimestamp() };
-  try { if (!String(id).startsWith("local-")) await updateDoc(doc(db, "products", id), changes); }
-  catch (err) { console.warn("Update Firebase gagal, perubahan tetap disimpan lokal:", err); }
+  const cleanName = name.trim(),
+    cleanCode = code.trim();
+  if (!cleanName || buyPrice < 0 || sellPrice < 0)
+    return alert("Data barang tidak valid.");
+  if (
+    state.products.some(
+      (p) =>
+        p.id !== id && cleanCode && String(p.code || "").trim() === cleanCode,
+    )
+  )
+    return alert("Barcode tersebut sudah dipakai barang lain.");
+  const changes = {
+    name: cleanName,
+    code: cleanCode,
+    category,
+    buyPrice,
+    sellPrice,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    if (!String(id).startsWith("local-"))
+      await updateDoc(doc(db, "products", id), changes);
+  } catch (err) {
+    console.warn("Update Firebase gagal, perubahan tetap disimpan lokal:", err);
+  }
   Object.assign(product, { ...changes, updatedAt: new Date() });
   window.tutupModalRoot();
-  toast(`${cleanName} berhasil diperbarui!`); render();
+  toast(`${cleanName} berhasil diperbarui!`);
+  render();
 };
 
 // ========================================================
@@ -1610,17 +2051,21 @@ window.kurangiStokCepat = async (id, qty = 1) => {
   if (!p || !Number.isSafeInteger(qty) || qty <= 0) return;
   try {
     if (id.startsWith("local-") || id.startsWith("demo-")) {
-      throw new Error("Barang ini hanya tersimpan lokal. Hubungkan Firebase lalu muat ulang.");
+      throw new Error(
+        "Barang ini hanya tersimpan lokal. Hubungkan Firebase lalu muat ulang.",
+      );
     }
     await runTransaction(db, async (tx) => {
       const productRef = doc(db, "products", id);
       const snapshot = await tx.get(productRef);
-      if (!snapshot.exists()) throw new Error("Barang tidak ditemukan di Firebase.");
+      if (!snapshot.exists())
+        throw new Error("Barang tidak ditemukan di Firebase.");
 
       const current = snapshot.data();
       const display = num(current.display);
       const warehouse = num(current.warehouse);
-      if (display + warehouse < qty) throw new Error(`Stok tidak cukup. Tersedia ${display + warehouse}.`);
+      if (display + warehouse < qty)
+        throw new Error(`Stok tidak cukup. Tersedia ${display + warehouse}.`);
       const fromDisplay = Math.min(display, qty);
 
       tx.update(productRef, {
@@ -1729,13 +2174,16 @@ window.eksekusiRestock = async (qty) => {
   if (!p || !Number.isFinite(qty) || qty <= 0) return;
   try {
     if (p.id.startsWith("local-") || p.id.startsWith("demo-")) {
-      throw new Error("Barang ini hanya tersimpan lokal. Hubungkan Firebase lalu muat ulang.");
+      throw new Error(
+        "Barang ini hanya tersimpan lokal. Hubungkan Firebase lalu muat ulang.",
+      );
     }
     await runTransaction(db, async (tx) => {
       const productRef = doc(db, "products", p.id);
       const movementRef = doc(collection(db, "stockMovements"));
       const snapshot = await tx.get(productRef);
-      if (!snapshot.exists()) throw new Error("Barang tidak ditemukan di Firebase.");
+      if (!snapshot.exists())
+        throw new Error("Barang tidak ditemukan di Firebase.");
 
       const current = snapshot.data();
       tx.update(productRef, {
@@ -1772,7 +2220,9 @@ window.eksekusiRestockCustom = () => {
 // ========================================================
 function renderKeuangan() {
   const { transactions: transList, expenses: expenseList } = activeReportData();
-  const allPeriodTransactions = state.transactions.filter((t) => isInActivePeriod(t.createdAt));
+  const allPeriodTransactions = state.transactions.filter((t) =>
+    isInActivePeriod(t.createdAt),
+  );
 
   const uangMasuk = transList.reduce((acc, t) => acc + num(t.total), 0);
   const totalModal = transList.reduce((acc, t) => acc + num(t.costTotal), 0);
@@ -2047,7 +2497,12 @@ window.bukaModalKustom = () => {
       <div class="flex-col gap-1 ${state.customSubmode === "month" ? "flex" : "hidden"}" id="form-mode-month">
         <label class="text-[12.5px] font-semibold text-text-primary-ink" for="select-filter-bulan">Pilih Bulan & Tahun:</label>
         <select class="h-10 px-3 rounded-lg bg-surface-sand text-text-primary-ink border border-border-warm text-[13px] outline-none focus:border-primary focus:bg-surface-cream" id="select-filter-bulan">
-          ${monthOptions().map((month) => `<option value="${month.value}" ${month.value === state.filterMonth ? "selected" : ""}>${esc(month.label)}</option>`).join("")}
+          ${monthOptions()
+            .map(
+              (month) =>
+                `<option value="${month.value}" ${month.value === state.filterMonth ? "selected" : ""}>${esc(month.label)}</option>`,
+            )
+            .join("")}
         </select>
       </div>
 
@@ -2120,16 +2575,22 @@ window.simpanBiaya = async () => {
 
 window.exportExcel = async () => {
   if (!window.ExcelJS) {
-    toast("Library Excel belum termuat. Periksa koneksi internet lalu coba lagi.", "error");
+    toast(
+      "Library Excel belum termuat. Periksa koneksi internet lalu coba lagi.",
+      "error",
+    );
     return;
   }
 
-  const transactions = [...state.transactions]
-    .sort((a, b) => {
-      const aDate = a.createdAt?.toDate ? a.createdAt.toDate() : new Date(a.createdAt || 0);
-      const bDate = b.createdAt?.toDate ? b.createdAt.toDate() : new Date(b.createdAt || 0);
-      return bDate - aDate;
-    });
+  const transactions = [...state.transactions].sort((a, b) => {
+    const aDate = a.createdAt?.toDate
+      ? a.createdAt.toDate()
+      : new Date(a.createdAt || 0);
+    const bDate = b.createdAt?.toDate
+      ? b.createdAt.toDate()
+      : new Date(b.createdAt || 0);
+    return bDate - aDate;
+  });
   const omzet = transactions.reduce((sum, t) => sum + num(t.total), 0);
   const hpp = transactions.reduce((sum, t) => sum + num(t.costTotal), 0);
   const pengeluaran = state.expenses.reduce((sum, e) => sum + num(e.amount), 0);
@@ -2143,18 +2604,30 @@ window.exportExcel = async () => {
   const orange = "FFF1EB";
   const currencyFormat = '"Rp" #,##0';
   const thinBorder = { style: "thin", color: { argb: "D6CEC2" } };
-  const fullBorder = { top: thinBorder, left: thinBorder, bottom: thinBorder, right: thinBorder };
+  const fullBorder = {
+    top: thinBorder,
+    left: thinBorder,
+    bottom: thinBorder,
+    right: thinBorder,
+  };
 
-  const summary = workbook.addWorksheet("Ringkasan", { views: [{ showGridLines: false }] });
+  const summary = workbook.addWorksheet("Ringkasan", {
+    views: [{ showGridLines: false }],
+  });
   summary.mergeCells("A1:D1");
   const title = summary.getCell("A1");
   title.value = `LAPORAN KEUANGAN ${String(state.settings.storeName || "TOKO DANI").toUpperCase()}`;
   title.font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
   title.alignment = { horizontal: "center", vertical: "middle" };
-  title.fill = { type: "pattern", pattern: "solid", fgColor: { argb: darkGreen } };
+  title.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: darkGreen },
+  };
   summary.getRow(1).height = 28;
   summary.mergeCells("A2:D2");
-  summary.getCell("A2").value = `Dibuat pada ${dateFmt(new Date())} • ${transactions.length} transaksi tersimpan`;
+  summary.getCell("A2").value =
+    `Dibuat pada ${dateFmt(new Date())} • ${transactions.length} transaksi tersimpan`;
   summary.getCell("A2").alignment = { horizontal: "center" };
   summary.getCell("A2").font = { italic: true, color: { argb: "57534E" } };
 
@@ -2168,52 +2641,107 @@ window.exportExcel = async () => {
   ].forEach((row) => summary.addRow(row));
   summary.getRow(3).eachCell((cell) => {
     cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: darkGreen } };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: darkGreen },
+    };
     cell.alignment = { horizontal: "center" };
     cell.border = fullBorder;
   });
   [4, 5, 6, 7, 8].forEach((rowNumber) => {
     const row = summary.getRow(rowNumber);
-    row.eachCell((cell) => { cell.border = fullBorder; });
-    if (rowNumber % 2 === 1) row.eachCell((cell) => { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "F5F1E9" } }; });
+    row.eachCell((cell) => {
+      cell.border = fullBorder;
+    });
+    if (rowNumber % 2 === 1)
+      row.eachCell((cell) => {
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "F5F1E9" },
+        };
+      });
   });
   summary.getRow(7).eachCell((cell) => {
     cell.font = { bold: true, color: { argb: "903F00" } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: orange } };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: orange },
+    };
   });
-  [4, 5, 6, 7].forEach((rowNumber) => { summary.getCell(`B${rowNumber}`).numFmt = currencyFormat; });
+  [4, 5, 6, 7].forEach((rowNumber) => {
+    summary.getCell(`B${rowNumber}`).numFmt = currencyFormat;
+  });
   summary.getColumn("A").width = 30;
   summary.getColumn("B").width = 20;
   summary.getColumn("C").width = 4;
   summary.getColumn("D").width = 4;
 
-  const sheet = workbook.addWorksheet("Transaksi", { views: [{ state: "frozen", ySplit: 3, showGridLines: false }] });
+  const sheet = workbook.addWorksheet("Transaksi", {
+    views: [{ state: "frozen", ySplit: 3, showGridLines: false }],
+  });
   sheet.mergeCells("A1:M1");
   const transactionTitle = sheet.getCell("A1");
   transactionTitle.value = `DATA TRANSAKSI — ${state.settings.storeName || "Toko Dani"}`;
   transactionTitle.font = { bold: true, size: 15, color: { argb: "FFFFFFFF" } };
   transactionTitle.alignment = { horizontal: "center", vertical: "middle" };
-  transactionTitle.fill = { type: "pattern", pattern: "solid", fgColor: { argb: darkGreen } };
+  transactionTitle.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: darkGreen },
+  };
   sheet.getRow(1).height = 27;
   sheet.mergeCells("A2:M2");
-  sheet.getCell("A2").value = "Berisi semua transaksi yang tersimpan di Firebase saat laporan diekspor.";
+  sheet.getCell("A2").value =
+    "Berisi semua transaksi yang tersimpan di Firebase saat laporan diekspor.";
   sheet.getCell("A2").font = { italic: true, color: { argb: "57534E" } };
   sheet.getCell("A2").alignment = { horizontal: "center" };
 
-  const headers = ["No", "Nomor Transaksi", "Tanggal", "Jam", "Jumlah Item", "Rincian Barang", "Metode Bayar", "Status", "Subtotal", "Diskon", "Total / Omzet", "HPP", "Laba Kotor"];
+  const headers = [
+    "No",
+    "Nomor Transaksi",
+    "Tanggal",
+    "Jam",
+    "Jumlah Item",
+    "Rincian Barang",
+    "Metode Bayar",
+    "Status",
+    "Subtotal",
+    "Diskon",
+    "Total / Omzet",
+    "HPP",
+    "Laba Kotor",
+  ];
   const headerRow = sheet.addRow(headers);
   headerRow.height = 22;
   headerRow.eachCell((cell) => {
     cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: darkGreen } };
-    cell.alignment = { horizontal: "center", vertical: "center", wrapText: true };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: darkGreen },
+    };
+    cell.alignment = {
+      horizontal: "center",
+      vertical: "center",
+      wrapText: true,
+    };
     cell.border = fullBorder;
   });
 
   transactions.forEach((t, index) => {
-    const timestamp = t.createdAt?.toDate ? t.createdAt.toDate() : new Date(t.createdAt || Date.now());
-    const items = (t.items || []).map((item) => `${item.name || "Barang"} × ${num(item.qty)}`).join("; ");
-    const totalItems = (t.items || []).reduce((sum, item) => sum + num(item.qty), 0);
+    const timestamp = t.createdAt?.toDate
+      ? t.createdAt.toDate()
+      : new Date(t.createdAt || Date.now());
+    const items = (t.items || [])
+      .map((item) => `${item.name || "Barang"} × ${num(item.qty)}`)
+      .join("; ");
+    const totalItems = (t.items || []).reduce(
+      (sum, item) => sum + num(item.qty),
+      0,
+    );
     const row = sheet.addRow([
       index + 1,
       t.number || t.id || "-",
@@ -2233,57 +2761,117 @@ window.exportExcel = async () => {
       cell.border = fullBorder;
       cell.alignment = { vertical: "top", wrapText: true };
     });
-    if (index % 2 === 1) row.eachCell((cell) => { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "F5F1E9" } }; });
+    if (index % 2 === 1)
+      row.eachCell((cell) => {
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "F5F1E9" },
+        };
+      });
     row.getCell(3).numFmt = "dd/mm/yyyy";
     row.getCell(4).numFmt = "hh.mm";
-    [9, 10, 11, 12, 13].forEach((column) => { row.getCell(column).numFmt = currencyFormat; });
+    [9, 10, 11, 12, 13].forEach((column) => {
+      row.getCell(column).numFmt = currencyFormat;
+    });
   });
   sheet.autoFilter = { from: "A3", to: "M3" };
-  [6, 14, 14, 10, 13, 44, 16, 14, 15, 14, 16, 15, 16].forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
+  [6, 14, 14, 10, 13, 44, 16, 14, 15, 14, 16, 15, 16].forEach(
+    (width, index) => {
+      sheet.getColumn(index + 1).width = width;
+    },
+  );
 
-  const expensesSheet = workbook.addWorksheet("Pengeluaran", { views: [{ state: "frozen", ySplit: 3, showGridLines: false }] });
+  const expensesSheet = workbook.addWorksheet("Pengeluaran", {
+    views: [{ state: "frozen", ySplit: 3, showGridLines: false }],
+  });
   expensesSheet.mergeCells("A1:F1");
   const expenseTitle = expensesSheet.getCell("A1");
   expenseTitle.value = `CATATAN PENGELUARAN — ${state.settings.storeName || "Toko Dani"}`;
   expenseTitle.font = { bold: true, size: 15, color: { argb: "FFFFFFFF" } };
   expenseTitle.alignment = { horizontal: "center", vertical: "middle" };
-  expenseTitle.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "903F00" } };
+  expenseTitle.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: "903F00" },
+  };
   expensesSheet.getRow(1).height = 27;
   expensesSheet.mergeCells("A2:F2");
-  expensesSheet.getCell("A2").value = "Catatan pengeluaran yang disimpan dari halaman Keuangan.";
-  expensesSheet.getCell("A2").font = { italic: true, color: { argb: "57534E" } };
+  expensesSheet.getCell("A2").value =
+    "Catatan pengeluaran yang disimpan dari halaman Keuangan.";
+  expensesSheet.getCell("A2").font = {
+    italic: true,
+    color: { argb: "57534E" },
+  };
   expensesSheet.getCell("A2").alignment = { horizontal: "center" };
-  const expenseHeader = expensesSheet.addRow(["No", "Tanggal", "Jam", "Catatan Pengeluaran", "Kategori", "Nominal"]);
+  const expenseHeader = expensesSheet.addRow([
+    "No",
+    "Tanggal",
+    "Jam",
+    "Catatan Pengeluaran",
+    "Kategori",
+    "Nominal",
+  ]);
   expenseHeader.eachCell((cell) => {
     cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "903F00" } };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "903F00" },
+    };
     cell.alignment = { horizontal: "center", vertical: "center" };
     cell.border = fullBorder;
   });
   [...state.expenses]
     .sort((a, b) => {
-      const aDate = a.createdAt?.toDate ? a.createdAt.toDate() : new Date(a.createdAt || 0);
-      const bDate = b.createdAt?.toDate ? b.createdAt.toDate() : new Date(b.createdAt || 0);
+      const aDate = a.createdAt?.toDate
+        ? a.createdAt.toDate()
+        : new Date(a.createdAt || 0);
+      const bDate = b.createdAt?.toDate
+        ? b.createdAt.toDate()
+        : new Date(b.createdAt || 0);
       return bDate - aDate;
     })
     .forEach((expense, index) => {
-      const date = expense.createdAt?.toDate ? expense.createdAt.toDate() : new Date(expense.createdAt || Date.now());
-      const row = expensesSheet.addRow([index + 1, date, date, expense.name || "-", expense.category || "Pengeluaran", num(expense.amount)]);
+      const date = expense.createdAt?.toDate
+        ? expense.createdAt.toDate()
+        : new Date(expense.createdAt || Date.now());
+      const row = expensesSheet.addRow([
+        index + 1,
+        date,
+        date,
+        expense.name || "-",
+        expense.category || "Pengeluaran",
+        num(expense.amount),
+      ]);
       row.eachCell((cell) => {
         cell.border = fullBorder;
         cell.alignment = { vertical: "center", wrapText: true };
       });
-      if (index % 2 === 1) row.eachCell((cell) => { cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1EB" } }; });
+      if (index % 2 === 1)
+        row.eachCell((cell) => {
+          cell.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFF1EB" },
+          };
+        });
       row.getCell(2).numFmt = "dd/mm/yyyy";
       row.getCell(3).numFmt = "hh.mm";
       row.getCell(6).numFmt = currencyFormat;
     });
   expensesSheet.autoFilter = { from: "A3", to: "F3" };
-  [6, 14, 10, 42, 22, 18].forEach((width, index) => { expensesSheet.getColumn(index + 1).width = width; });
+  [6, 14, 10, 42, 22, 18].forEach((width, index) => {
+    expensesSheet.getColumn(index + 1).width = width;
+  });
 
   const buffer = await workbook.xlsx.writeBuffer();
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  link.href = URL.createObjectURL(
+    new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }),
+  );
   link.download = `Laporan_${(state.settings.storeName || "Toko_Dani").replace(/[^a-z0-9]+/gi, "_")}_${new Date().toISOString().slice(0, 10)}.xlsx`;
   document.body.appendChild(link);
   link.click();
@@ -2480,10 +3068,11 @@ window.batalkanTransaksi = async (targetIdOrNumber) => {
       await runTransaction(db, async (tx) => {
         const transRef = doc(db, "transactions", trans.id);
         const transSnap = await tx.get(transRef);
-        if (!transSnap.exists()) throw new Error("Transaksi tidak ditemukan di database.");
+        if (!transSnap.exists())
+          throw new Error("Transaksi tidak ditemukan di database.");
 
         // Kembalikan setiap stok barang
-        for (const item of (trans.items || [])) {
+        for (const item of trans.items || []) {
           if (!item.id || item.id.startsWith("demo-")) continue;
           const prodRef = doc(db, "products", item.id);
           const prodSnap = await tx.get(prodRef);
@@ -2525,7 +3114,10 @@ window.batalkanTransaksi = async (targetIdOrNumber) => {
 
     state.busy = false;
     window.tutupModalRoot();
-    toast(`Transaksi #${trans.number} dibatalkan. Stok barang telah dikembalikan!`, "check_circle");
+    toast(
+      `Transaksi #${trans.number} dibatalkan. Stok barang telah dikembalikan!`,
+      "check_circle",
+    );
     render();
   } catch (err) {
     state.busy = false;
@@ -2548,7 +3140,9 @@ window.konfirmasiHapusBarang = async (id) => {
 
   // Cek kata verifikasi
   if (verifikasi.trim().toUpperCase() !== "HAPUS") {
-    return alert('Penghapusan dibatalkan. Anda harus mengetik kata "HAPUS" untuk menghapus barang.');
+    return alert(
+      'Penghapusan dibatalkan. Anda harus mengetik kata "HAPUS" untuk menghapus barang.',
+    );
   }
 
   state.busy = true;
@@ -2620,8 +3214,40 @@ window.cetakNotaThermal = (t) => {
 };
 
 // ========================================================
-// BARCODE SCANNER MODAL (Camera & Simulated fallback)
+// SMART HYBRID SCANNER MODAL (AI YOLO + MobileNet + Barcode Paralel)
 // ========================================================
+window.toggleScannerContinuous = (checked) => {
+  state.scannerContinuous = Boolean(checked);
+};
+
+window.toggleAiAutoLearn = (checked) => {
+  state.aiAutoLearn = Boolean(checked);
+  localStorage.setItem("tokodani_ai_auto_learn", String(state.aiAutoLearn));
+};
+
+async function saveConfirmedAiExample(video, product, embedding, confidence) {
+  if (!state.aiAutoLearn || !video || !product || !Array.isArray(embedding)) return;
+  try {
+    const dataUrl = captureCompressedPhotoFromVideo(video, 480);
+    if (!dataUrl) return;
+    const photo = {
+      id: `ai-auto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      productId: product.id,
+      productName: product.name,
+      dataUrl,
+      embedding,
+      source: "confirmed-ai-scan",
+      confidence,
+      createdAt: Date.now(),
+    };
+    await saveAiPhoto(photo);
+    state.aiDataset.push(photo);
+    state.aiPrototypes = buildProductPrototypes(state.aiDataset);
+  } catch (error) {
+    console.warn("AI example save skipped:", error);
+  }
+}
+
 window.startBarcodeScanner = async (targetInputId = "pos-search-input") => {
   const modalRoot = $("#modal-root");
   if (!modalRoot) return;
@@ -2632,38 +3258,70 @@ window.startBarcodeScanner = async (targetInputId = "pos-search-input") => {
   }
   state.scannerControls?.stop?.();
   state.scannerControls = null;
+  state.aiConsecutiveMatch = { productId: null, count: 0 };
+
+  const isPosMode = targetInputId === "pos-search-input";
 
   modalRoot.innerHTML = `
-  <div class="fixed inset-0 z-50 bg-inverse-surface/60 backdrop-blur-sm flex flex-col justify-end p-margin-mobile" id="modal-scanner">
-    <div class="bg-surface-cream rounded-2xl p-4 flex flex-col gap-3 border border-border-warm shadow-2xl max-w-md mx-auto w-full">
+  <div class="fixed inset-0 z-50 bg-inverse-surface/60 backdrop-blur-sm flex flex-col justify-end sm:justify-center p-margin-mobile" id="modal-scanner">
+    <div class="bg-surface-cream rounded-2xl p-4 flex flex-col gap-2.5 border border-border-warm shadow-2xl max-w-md mx-auto w-full max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between pb-1 border-b border-border-warm-subtle">
-        <div class="flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-primary text-[20px]">barcode_scanner</span>
-          <h3 class="text-[14.5px] font-bold text-text-primary-ink">Scan Barcode</h3>
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="material-symbols-outlined text-primary text-[20px]">qr_code_scanner</span>
+          <h3 class="text-[14.5px] font-bold text-text-primary-ink truncate">Smart Scanner (AI + Barcode)</h3>
         </div>
-        <button class="w-8 h-8 rounded-full bg-surface-sand border border-border-warm flex items-center justify-center text-text-primary-ink" onclick="window.stopBarcodeScanner()">
-          <span class="material-symbols-outlined text-[18px]">close</span>
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <a href="./ai-trainer.html" class="px-2 py-1 rounded-full bg-green-badge-bg text-green-badge-text text-[10.5px] font-bold flex items-center gap-1 hover:opacity-90" title="Latih AI mengenali foto barang">
+            <span class="material-symbols-outlined text-[13px]">psychology</span>
+            <span>Latih AI (${state.aiPrototypes.length})</span>
+          </a>
+          <button class="w-8 h-8 rounded-full bg-surface-sand border border-border-warm flex items-center justify-center text-text-primary-ink cursor-pointer" onclick="window.stopBarcodeScanner()">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
       </div>
 
-      <div class="flex flex-col items-center gap-1.5">
-        <video id="scanner-video" class="scanner-video-preview" autoplay playsinline muted></video>
-        <p class="text-[12px] text-text-muted-ink text-center">Arahkan kamera ke barcode produk:</p>
+      <div class="flex flex-col items-center gap-2">
+        <div class="relative w-full rounded-xl overflow-hidden bg-stone-900">
+          <video id="scanner-video" class="scanner-video-preview" autoplay playsinline muted></video>
+          <canvas id="scanner-overlay" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+          <div class="pointer-events-none absolute inset-x-8 top-1/2 -translate-y-1/2 h-0.5 bg-red-500/45 shadow-[0_0_8px_rgba(239,68,68,0.7)]"></div>
+        </div>
+
+        <div id="scanner-ai-status" class="w-full px-2.5 py-1.5 rounded-lg bg-surface-sand border border-border-warm-subtle text-[11.5px] font-medium text-text-muted-ink text-center">
+          Menyiapkan AI & pemindai barcode paralel...
+        </div>
+
+        <div id="scanner-ai-match-card" class="hidden w-full"></div>
       </div>
+
+      ${
+        isPosMode
+          ? `<label class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-surface-sand/60 border border-border-warm-subtle text-[12px] cursor-pointer">
+              <span class="font-semibold text-text-primary-ink">Scan beruntun (jangan tutup kamera)</span>
+              <input type="checkbox" id="scanner-continuous-toggle" ${state.scannerContinuous ? "checked" : ""} onchange="window.toggleScannerContinuous(this.checked)" class="rounded text-primary focus:ring-primary">
+            </label>`
+          : ""
+      }
+
+      <label class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-green-badge-bg/60 border border-primary/20 text-[12px] cursor-pointer">
+        <span class="font-semibold text-green-badge-text">Belajar dari hasil AI yang cocok</span>
+        <input type="checkbox" ${state.aiAutoLearn ? "checked" : ""} onchange="window.toggleAiAutoLearn(this.checked)" class="rounded text-primary focus:ring-primary">
+      </label>
 
       <div class="flex flex-col gap-1.5">
         <div class="flex gap-1.5">
-          <input type="text" id="manual-barcode-input" placeholder="Ketik barcode..." class="flex-1 h-10 px-2.5 rounded-lg bg-surface-sand border border-border-warm text-[13px] focus:outline-none focus:border-primary">
-          <button type="button" class="h-10 px-3.5 rounded-lg bg-primary text-on-primary font-bold text-[12.5px]" onclick="window.submitManualBarcode('${targetInputId}')">
+          <input type="text" id="manual-barcode-input" placeholder="Atau ketik barcode manual..." class="flex-1 h-10 px-2.5 rounded-lg bg-surface-sand border border-border-warm text-[13px] focus:outline-none focus:border-primary">
+          <button type="button" class="h-10 px-3.5 rounded-lg bg-primary text-on-primary font-bold text-[12.5px] cursor-pointer" onclick="window.submitManualBarcode('${targetInputId}')">
             Pakai
           </button>
         </div>
-        <button type="button" class="h-9 rounded-lg bg-surface-sand border border-border-warm text-text-primary-ink font-semibold text-[12px] hover:bg-surface-container-warm" onclick="window.simulateScanProduct('${targetInputId}')">
+        <button type="button" class="h-9 rounded-lg bg-surface-sand border border-border-warm text-text-primary-ink font-semibold text-[12px] hover:bg-surface-container-warm cursor-pointer" onclick="window.simulateScanProduct('${targetInputId}')">
           Coba Barcode Contoh
         </button>
       </div>
 
-      <button class="h-10 rounded-xl bg-surface-sand border border-border-warm text-text-primary-ink text-[12.5px] font-semibold" onclick="window.stopBarcodeScanner()">
+      <button class="h-10 rounded-xl bg-surface-sand border border-border-warm text-text-primary-ink text-[12.5px] font-semibold cursor-pointer" onclick="window.stopBarcodeScanner()">
         Tutup
       </button>
     </div>
@@ -2688,11 +3346,12 @@ window.startBarcodeScanner = async (targetInputId = "pos-search-input") => {
           video: true,
         });
       } catch (fallbackError) {
-        const message = fallbackError?.name === "NotAllowedError"
-          ? "Izin kamera ditolak. Izinkan kamera untuk halaman ini di browser."
-          : fallbackError?.name === "NotReadableError"
-            ? "Kamera sedang dipakai aplikasi lain. Tutup Zoom, Teams, atau aplikasi Kamera."
-            : "Kamera tidak dapat dibuka. Periksa izin kamera dan perangkat kamera laptop.";
+        const message =
+          fallbackError?.name === "NotAllowedError"
+            ? "Izin kamera ditolak. Izinkan kamera untuk halaman ini di browser."
+            : fallbackError?.name === "NotReadableError"
+              ? "Kamera sedang dipakai aplikasi lain. Tutup Zoom, Teams, atau aplikasi Kamera."
+              : "Kamera tidak dapat dibuka. Periksa izin kamera dan perangkat kamera laptop.";
         console.warn("Camera unavailable:", primaryError, fallbackError);
         toast(message, "error");
         return;
@@ -2702,21 +3361,34 @@ window.startBarcodeScanner = async (targetInputId = "pos-search-input") => {
     try {
       video.srcObject = state.scannerStream;
       await video.play();
+
+      // Jalankan mesin AI (YOLO + Custom Dataset) secara paralel dengan Barcode Reader
+      window.startYoloDetection(video, targetInputId);
+
       if (window.ZXingBrowser?.BrowserMultiFormatReader) {
         const reader = new window.ZXingBrowser.BrowserMultiFormatReader();
-        state.scannerControls = await reader.decodeFromVideoElement(video, (result) => {
-          if (result?.getText?.()) {
-            window.processBarcodeScanned(result.getText(), targetInputId);
-          }
-        });
+        state.scannerControls = await reader.decodeFromVideoElement(
+          video,
+          (result) => {
+            if (result?.getText?.()) {
+              window.processBarcodeScanned(result.getText(), targetInputId);
+            }
+          },
+        );
       } else if ("BarcodeDetector" in window) {
         const detector = new BarcodeDetector();
         const scan = async () => {
           if (!state.scannerStream) return;
-          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth) {
+          if (
+            video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            video.videoWidth
+          ) {
             try {
               const codes = await detector.detect(video);
-              if (codes[0]?.rawValue) return window.processBarcodeScanned(codes[0].rawValue, targetInputId);
+              if (codes[0]?.rawValue) {
+                window.processBarcodeScanned(codes[0].rawValue, targetInputId);
+                if (!state.scannerStream) return;
+              }
             } catch (e) {
               console.warn("Barcode detection failed:", e);
             }
@@ -2725,13 +3397,179 @@ window.startBarcodeScanner = async (targetInputId = "pos-search-input") => {
         };
         scan();
       } else {
-        toast("Browser ini belum mendukung scan otomatis. Gunakan input barcode atau Chrome/Edge terbaru.", "info");
+        toast(
+          "Browser ini belum mendukung scan otomatis. Gunakan input barcode atau Chrome/Edge terbaru.",
+          "info",
+        );
       }
     } catch (e) {
       console.warn("Camera preview could not start:", e);
-      toast("Preview kamera tidak dapat dimulai. Tutup scanner lalu coba lagi.", "error");
+      toast(
+        "Preview kamera tidak dapat dimulai. Tutup scanner lalu coba lagi.",
+        "error",
+      );
     }
   }
+};
+
+// Mesin AI Terpadu: Memakai Custom Trained Product (MobileNet) + Deteksi Kotak YOLO
+window.startYoloDetection = async (video, targetInputId = "pos-search-input") => {
+  const statusEl = $("#scanner-ai-status");
+  const matchCard = $("#scanner-ai-match-card");
+  const overlay = $("#scanner-overlay");
+  const startedAt = Date.now();
+  let customAiReady = false;
+
+  if (state.aiPrototypes.length > 0) {
+    if (statusEl) {
+      statusEl.textContent = "Memuat AI Pengenal Produk... (Barcode sudah aktif di saat bersamaan)";
+    }
+    ensureMobileNetLoaded()
+      .then(() => {
+        customAiReady = true;
+        if (statusEl) statusEl.textContent = "AI pengenal produk siap. Arahkan kamera ke barang.";
+      })
+      .catch((err) => {
+        console.warn("MobileNet unavailable; barcode remains active:", err);
+        if (statusEl) statusEl.textContent = "AI pengenal tidak tersedia. Gunakan barcode.";
+      });
+  } else if (statusEl) {
+    statusEl.textContent = "Barcode aktif! (Belum ada foto produk dilatih di Dataset AI)";
+  }
+
+  // Muat YOLO11n di latar belakang secara non-blocking untuk deteksi kotak objek
+  if (!state.yoloModel) {
+    ensureYoloLoaded()
+      .then((model) => {
+        state.yoloModel = model;
+      })
+      .catch((err) => {
+        console.warn("YOLO model unavailable; barcode & MobileNet remain active:", err);
+        if (statusEl && !customAiReady) statusEl.textContent = "Model AI belum tersedia. Gunakan barcode.";
+      });
+  }
+
+  const detect = async () => {
+    if (!state.scannerStream || state.yoloBusy) return;
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) {
+      if (state.scannerStream) {
+        state.yoloFrame = window.setTimeout(detect, 300);
+      }
+      return;
+    }
+
+    state.yoloBusy = true;
+    try {
+      let boxes = [];
+      if (state.yoloModel) {
+        try {
+          const results = await state.yoloModel.predict(video, { conf: 0.5 });
+          boxes = results?.boxes || [];
+        } catch (yoloErr) {
+          console.warn("YOLO inference notice:", yoloErr);
+        }
+      }
+
+      const bestBox = boxes.length
+        ? [...boxes].sort((a, b) => b.conf - a.conf)[0]
+        : null;
+
+      let aiMatch = null;
+      let aiEmbedding = null;
+      if (customAiReady && state.aiPrototypes.length > 0) {
+        aiEmbedding = await extractEmbedding(video, bestBox);
+        aiMatch = matchEmbeddingToPrototypes(aiEmbedding, state.aiPrototypes, 0.76);
+      }
+
+      drawScannerHud(overlay, video, boxes, aiMatch);
+
+      if (aiMatch?.matched) {
+        const best = aiMatch.best;
+        if (state.aiConsecutiveMatch.productId === best.productId) {
+          state.aiConsecutiveMatch.count += 1;
+        } else {
+          state.aiConsecutiveMatch = { productId: best.productId, count: 1 };
+        }
+
+        if (statusEl) {
+          statusEl.className =
+            "w-full px-2.5 py-1.5 rounded-lg bg-green-badge-bg border border-primary/30 text-[11.5px] font-bold text-green-badge-text text-center";
+          statusEl.textContent = `🤖 Kemiripan AI: ${best.productName} (${best.confidencePct}%)`;
+        }
+
+        const matchedProd =
+          state.products.find((p) => p.id === best.productId) ||
+          state.products.find(
+            (p) =>
+              p.name.toLowerCase() === String(best.productName).toLowerCase(),
+          );
+
+        const confirmed =
+          state.aiConsecutiveMatch.count >= 3 || best.confidencePct >= 90;
+
+        if (confirmed && matchedProd && targetInputId === "pos-search-input") {
+          const now = Date.now();
+          const lastAt = state.aiCooldowns[matchedProd.id] || 0;
+          if (now - lastAt > 2500 && (matchedProd.stock == null || Number(matchedProd.stock) > 0)) {
+            state.aiCooldowns[matchedProd.id] = now;
+            playScanBeep("ai");
+            await saveConfirmedAiExample(video, matchedProd, aiEmbedding, best.confidencePct);
+            window.tambahKeKeranjang(matchedProd.id);
+
+            if (matchCard) {
+              matchCard.classList.remove("hidden");
+              matchCard.innerHTML = `
+                <div class="p-2.5 rounded-xl bg-green-badge-bg border border-primary/30 flex items-center justify-between gap-2">
+                  <span class="text-[12px] font-bold text-green-badge-text truncate">✓ Ditambahkan via AI: ${esc(matchedProd.name)}</span>
+                  <span class="text-[11px] font-extrabold text-primary shrink-0">Kemiripan ${best.confidencePct}%</span>
+                </div>`;
+            }
+
+            if (!state.scannerContinuous) {
+              setTimeout(() => {
+                if (state.scannerStream) window.stopBarcodeScanner();
+              }, 450);
+              return;
+            }
+          }
+        } else if (matchCard && targetInputId !== "pos-search-input") {
+          matchCard.classList.remove("hidden");
+          matchCard.innerHTML = `
+            <div class="p-2 rounded-xl bg-green-badge-bg border border-primary/30 flex items-center justify-between gap-2 text-[11.5px]">
+              <span class="font-bold text-green-badge-text truncate">🤖 AI mendeteksi: ${esc(best.productName)} (kemiripan ${best.confidencePct}%)</span>
+              <span class="text-primary font-semibold shrink-0">Sorot barcode untuk isi kode</span>
+            </div>`;
+        }
+      } else {
+        state.aiConsecutiveMatch = { productId: null, count: 0 };
+        const elapsed = Date.now() - startedAt;
+
+        if (statusEl && elapsed > 1800) {
+          statusEl.className =
+            "w-full px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-[11.5px] font-semibold text-amber-900 text-center";
+          if (!state.aiPrototypes.length) {
+            statusEl.textContent = bestBox
+              ? `Objek (${bestBox.name}) belum dilatih — Mode Barcode aktif, arahkan garis barcode.`
+              : "Mode Barcode aktif — Arahkan garis barcode ke garis merah.";
+          } else if (bestBox) {
+            statusEl.textContent = `AI melihat "${bestBox.name}" belum cocok — Dialihkan ke Barcode, arahkan kode garis.`;
+          } else {
+            statusEl.textContent =
+              "AI belum mengenali barang — Dialihkan ke Mode Barcode. Arahkan garis barcode.";
+          }
+        }
+      }
+    } catch (error) {
+      console.warn("Hybrid AI detection notice:", error);
+    } finally {
+      state.yoloBusy = false;
+      if (state.scannerStream) {
+        state.yoloFrame = window.setTimeout(detect, 450);
+      }
+    }
+  };
+
+  detect();
 };
 
 window.stopBarcodeScanner = () => {
@@ -2739,12 +3577,20 @@ window.stopBarcodeScanner = () => {
   state.scannerFrame = 0;
   state.scannerControls?.stop?.();
   state.scannerControls = null;
+  if (state.yoloFrame) clearTimeout(state.yoloFrame);
+  state.yoloFrame = 0;
+  state.yoloBusy = false;
+  state.aiConsecutiveMatch = { productId: null, count: 0 };
   if (state.scannerStream) {
     state.scannerStream.getTracks().forEach((track) => track.stop());
     state.scannerStream = null;
   }
   window.tutupModalRoot();
 };
+
+window.addEventListener("beforeunload", () => {
+  if (state.scannerStream) state.scannerStream.getTracks().forEach((track) => track.stop());
+});
 
 window.submitManualBarcode = (targetInputId) => {
   const val = $("#manual-barcode-input")?.value.trim();
@@ -2759,15 +3605,33 @@ window.simulateScanProduct = (targetInputId) => {
 };
 
 window.processBarcodeScanned = (code, targetInputId) => {
-  window.stopBarcodeScanner();
+  const now = Date.now();
+  if (state.scannerContinuous && targetInputId === "pos-search-input") {
+    const lastBc = state.aiCooldowns["bc:" + code] || 0;
+    if (now - lastBc < 1800) return;
+    state.aiCooldowns["bc:" + code] = now;
+  }
+
+  playScanBeep("barcode");
+
+  if (!state.scannerContinuous || targetInputId !== "pos-search-input") {
+    window.stopBarcodeScanner();
+  }
+
   if (targetInputId === "pos-search-input") {
-    state.search = code;
-    toast(`Barcode: ${code}`);
-    render();
-    // Auto add if exactly matched
     const matched = state.products.find((p) => p.code === code);
     if (matched) {
       window.tambahKeKeranjang(matched.id);
+      const statusEl = $("#scanner-ai-status");
+      if (statusEl && state.scannerContinuous) {
+        statusEl.className =
+          "w-full px-2.5 py-1.5 rounded-lg bg-green-badge-bg border border-primary/30 text-[11.5px] font-bold text-green-badge-text text-center";
+        statusEl.textContent = `📊 Barcode terbaca: ${matched.name} ditambahkan!`;
+      }
+    } else {
+      state.search = code;
+      toast(`Barcode: ${code} (Barang belum terdaftar)`);
+      if (!state.scannerContinuous) render();
     }
   } else {
     const el = $(`#${targetInputId}`);
@@ -2776,73 +3640,261 @@ window.processBarcodeScanned = (code, targetInputId) => {
   }
 };
 
-// ========================================================
-// PENGATURAN TOKO MODAL - MOBILE TUNED
-// ========================================================
-window.bukaPengaturanToko = () => {
-  const modalRoot = $("#modal-root");
-  if (!modalRoot) return;
+// Switch Tab di Halaman Pengaturan
+window.pindahTabPengaturan = (tab) => {
+  state.settingsTab = tab;
+  updateTopBar();
+  render();
+};
 
-  modalRoot.innerHTML = `
-  <div class="fixed inset-0 z-50 bg-inverse-surface/60 backdrop-blur-sm flex flex-col justify-end p-margin-mobile" id="modal-settings">
-    <div class="bg-surface-cream rounded-2xl p-4 flex flex-col gap-2.5 border border-border-warm shadow-2xl max-w-md mx-auto w-full">
-      <div class="flex items-center justify-between pb-1 border-b border-border-warm-subtle">
-        <h3 class="text-[14.5px] font-bold text-text-primary-ink">Pengaturan Toko</h3>
-        <button class="w-8 h-8 rounded-full bg-surface-sand border border-border-warm flex items-center justify-center text-text-primary-ink" onclick="window.tutupModalRoot()">
-          <span class="material-symbols-outlined text-[18px]">close</span>
+// Render Halaman Pengaturan Toko
+function renderPengaturanHalaman() {
+  const currentTab = state.settingsTab || "tampilan";
+  const currentTheme =
+    state.settings.themeId ||
+    localStorage.getItem("tokodani_theme") ||
+    "emerald";
+  const currentCustomColor =
+    state.settings.customColor ||
+    localStorage.getItem("tokodani_custom_color") ||
+    "";
+
+  // Tab 1: Kustomisasi Tampilan & Warna
+  const themeButtonsHtml = Object.values(THEMES)
+    .map((th) => {
+      const isSelected =
+        (!currentCustomColor && currentTheme === th.id) ||
+        (currentTheme === "emerald" &&
+          th.id === "emerald" &&
+          !currentCustomColor);
+      return `
+      <button
+        type="button"
+        data-theme-btn="${th.id}"
+        onclick="window.pilihTemaWarna('${th.id}')"
+        class="flex items-center gap-2.5 p-3 rounded-xl bg-surface-sand hover:bg-surface-container-warm border border-border-warm text-left transition-all cursor-pointer shadow-xs ${
+          isSelected ? "ring-2 ring-primary scale-[1.02]" : ""
+        }"
+      >
+        <span class="w-7 h-7 rounded-full shrink-0 shadow-xs border border-white/60" style="background-color: ${th.dotColor}"></span>
+        <div class="flex flex-col min-w-0">
+          <span class="text-[13px] font-bold text-text-primary-ink truncate">${esc(th.name)}</span>
+          <span class="text-[11px] text-text-muted-ink">Warna aksen toko</span>
+        </div>
+      </button>`;
+    })
+    .join("");
+
+  const tabTampilanHtml = `
+  <div class="flex flex-col gap-3.5">
+    <!-- Pilihan Tema Preset -->
+    <div class="p-3.5 md:p-4 rounded-2xl bg-surface-container-lowest border border-border-warm-subtle shadow-xs flex flex-col gap-2.5">
+      <div class="flex items-center justify-between pb-1 border-b border-border-warm-subtle/80">
+        <div>
+          <h3 class="text-[13.5px] md:text-[14px] font-bold text-text-primary-ink">Pilihan Tema Warna</h3>
+          <p class="text-[11.5px] text-text-muted-ink">Ubah warna nuansa kasir, tombol, dan kartu toko dengan 1 kali klik.</p>
+        </div>
+      </div>
+      <div id="theme-presets-container" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 pt-1">
+        ${themeButtonsHtml}
+      </div>
+    </div>
+
+    <!-- Pemilih Warna Bebas (Color Picker) -->
+    <div class="p-3.5 md:p-4 rounded-2xl bg-surface-container-lowest border border-border-warm-subtle shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-surface-sand flex items-center justify-center text-primary shrink-0 shadow-2xs">
+          <span class="material-symbols-outlined text-[20px]">colorize</span>
+        </div>
+        <div>
+          <h4 class="text-[13px] font-bold text-text-primary-ink">Warna Bebas / Kustom</h4>
+          <p class="text-[11.5px] text-text-muted-ink">Pilih warna khusus sesuai logo atau selera toko Anda.</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2.5 bg-surface-sand p-1.5 px-3 rounded-xl border border-border-warm shrink-0">
+        <input
+          type="color"
+          id="custom-color-picker"
+          value="${currentCustomColor || "#00652c"}"
+          onchange="window.pilihWarnaKustom(this.value)"
+          class="w-8 h-8 rounded-lg cursor-pointer border border-border-warm bg-transparent"
+        />
+        <span class="text-[12px] font-mono font-bold text-text-primary-ink uppercase" id="custom-color-hex">${currentCustomColor || "#00652C"}</span>
+      </div>
+    </div>
+
+    <!-- Pratinjau Komponen -->
+    <div class="p-3.5 md:p-4 rounded-2xl bg-surface-container-lowest border border-border-warm-subtle shadow-xs flex flex-col gap-2">
+      <h4 class="text-[13px] font-bold text-text-primary-ink">Contoh Tampilan Warna Terpilih:</h4>
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <button class="h-9 px-4 rounded-xl bg-primary text-on-primary font-bold text-[12px] shadow-xs flex items-center gap-1 cursor-default">
+          <span class="material-symbols-outlined text-[16px]">check_circle</span>
+          <span>Tombol Utama</span>
+        </button>
+        <span class="px-2.5 py-1 rounded-full bg-green-badge-bg text-green-badge-text font-bold text-[11px]">Badge Aktif</span>
+        <button class="h-9 px-3.5 rounded-xl bg-surface-sand border border-border-warm text-primary font-bold text-[12px]">
+          Tombol Sekunder
         </button>
       </div>
+    </div>
 
-      <div class="flex flex-col gap-2 text-[12.5px]">
-        <div class="flex flex-col gap-0.5">
-          <label class="font-bold text-[12px]">Nama Toko</label>
-          <input type="text" id="setting-store-name" value="${esc(state.settings.storeName || "Toko Dani")}" class="h-10 px-2.5 rounded-lg bg-surface-sand border border-border-warm text-[13px]">
-        </div>
-        <div class="flex flex-col gap-0.5">
-          <label class="font-bold text-[12px]">Alamat Toko</label>
-          <input type="text" id="setting-store-address" value="${esc(state.settings.address || "")}" placeholder="Jl. Pasar No. 12" class="h-10 px-2.5 rounded-lg bg-surface-sand border border-border-warm text-[13px]">
-        </div>
-        <div class="flex flex-col gap-0.5">
-          <label class="font-bold text-[12px]">Catatan Bawah Struk</label>
-          <input type="text" id="setting-store-footer" value="${esc(state.settings.receiptFooter || "Terima kasih telah berbelanja")}" class="h-10 px-2.5 rounded-lg bg-surface-sand border border-border-warm text-[13px]">
-        </div>
+    <!-- Tombol Simpan Tema -->
+    <div class="pt-1 flex justify-end">
+      <button onclick="window.simpanPengaturan()" type="button" class="h-11 px-6 rounded-xl bg-primary text-on-primary hover:opacity-95 font-bold text-[13px] flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[18px]">save</span>
+        <span>Simpan Tema Warna</span>
+      </button>
+    </div>
+  </div>`;
+
+  // Tab 2: Informasi Toko & Struk
+  const tabTokoHtml = `
+  <div class="p-3.5 md:p-4 rounded-2xl bg-surface-container-lowest border border-border-warm-subtle shadow-xs flex flex-col gap-3">
+    <div class="pb-1 border-b border-border-warm-subtle">
+      <h3 class="text-[13.5px] md:text-[14px] font-bold text-text-primary-ink">Informasi Toko & Struk Belanja</h3>
+      <p class="text-[11.5px] text-text-muted-ink">Data ini akan muncul di header aplikasi dan pada nota / struk belanja.</p>
+    </div>
+
+    <div class="flex flex-col gap-2.5 text-[12.5px]">
+      <div class="flex flex-col gap-1">
+        <label class="font-bold text-[12px] text-text-primary-ink">Nama Toko / Warung</label>
+        <input type="text" id="setting-store-name" value="${esc(state.settings.storeName || "Toko Dani")}" class="h-10.5 px-3 rounded-xl bg-surface-sand border border-border-warm text-[13px] font-semibold focus:bg-surface-cream focus:border-primary outline-none transition-colors">
       </div>
-
-      <div class="flex gap-2 pt-1">
-        <button class="flex-1 h-10.5 rounded-xl bg-surface-sand hover:bg-surface-container-warm border border-border-warm text-[12.5px] font-semibold cursor-pointer" onclick="window.tutupModalRoot()">
-          Batal
-        </button>
-        <button class="flex-1 h-10.5 rounded-xl bg-primary text-on-primary hover:opacity-95 text-[12.5px] font-bold cursor-pointer shadow-xs" onclick="window.simpanPengaturan()">
-          Simpan
-        </button>
+      <div class="flex flex-col gap-1">
+        <label class="font-bold text-[12px] text-text-primary-ink">Alamat Toko</label>
+        <input type="text" id="setting-store-address" value="${esc(state.settings.address || "")}" placeholder="Contoh: Jl. Pasar Baru No. 12" class="h-10.5 px-3 rounded-xl bg-surface-sand border border-border-warm text-[13px] focus:bg-surface-cream focus:border-primary outline-none transition-colors">
       </div>
+      <div class="flex flex-col gap-1">
+        <label class="font-bold text-[12px] text-text-primary-ink">Catatan Kaki Struk (Footer)</label>
+        <input type="text" id="setting-store-footer" value="${esc(state.settings.receiptFooter || "Terima kasih telah berbelanja di Toko Dani")}" class="h-10.5 px-3 rounded-xl bg-surface-sand border border-border-warm text-[13px] focus:bg-surface-cream focus:border-primary outline-none transition-colors">
+      </div>
+    </div>
 
-      <!-- Manajemen Data Toko Warung -->
-      <div class="flex flex-col gap-2 pt-2.5 mt-1 border-t border-border-warm-subtle/80 text-[12.5px]">
-        <div class="flex items-center gap-1.5 text-secondary font-bold text-[12px]">
-          <span class="material-symbols-outlined text-[17px]">cleaning_services</span>
-          <span>Pengosongan / Reset Data Warung</span>
-        </div>
-        <button type="button" onclick="window.resetHanyaTransaksi()" class="w-full h-10 px-3 rounded-xl bg-surface-sand hover:bg-surface-container-warm border border-border-warm text-text-muted-ink hover:text-text-primary-ink text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer">
-          <span class="material-symbols-outlined text-[16px]">restart_alt</span>
-          <span>Kosongkan Riwayat Transaksi & Keuangan</span>
+    <div class="pt-2 flex justify-end">
+      <button onclick="window.simpanPengaturan()" type="button" class="h-11 px-6 rounded-xl bg-primary text-on-primary hover:opacity-95 font-bold text-[13px] flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 transition-all">
+        <span class="material-symbols-outlined text-[18px]">save</span>
+        <span>Simpan Data Toko</span>
+      </button>
+    </div>
+  </div>`;
+
+  // Tab 3: Manajemen Data & Reset
+  const tabDataHtml = `
+  <div class="flex flex-col gap-3">
+    <div class="p-3.5 md:p-4 rounded-2xl bg-surface-container-lowest border border-border-warm-subtle shadow-xs flex flex-col gap-2.5">
+      <div class="flex items-center gap-2 text-secondary font-bold text-[13px] pb-1 border-b border-border-warm-subtle">
+        <span class="material-symbols-outlined text-[19px]">cleaning_services</span>
+        <span>Pengosongan & Reset Data Warung</span>
+      </div>
+      <p class="text-[12px] text-text-muted-ink leading-relaxed">
+        Gunakan menu ini jika Anda ingin memulai pencatatan dari nol atau membersihkan riwayat belanja uji coba sebelum warung resmi beroperasi.
+      </p>
+
+      <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+        <button type="button" onclick="window.resetHanyaTransaksi()" class="flex-1 h-11 px-3 rounded-xl bg-surface-sand hover:bg-surface-container-warm border border-border-warm text-text-muted-ink hover:text-text-primary-ink text-[12.5px] font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer">
+          <span class="material-symbols-outlined text-[17px]">restart_alt</span>
+          <span>Kosongkan Riwayat Transaksi Saja</span>
         </button>
-        <button type="button" onclick="window.resetSemuaDataWarung()" class="w-full h-11 px-3 rounded-xl bg-danger-soft-bg hover:bg-danger-solid hover:text-white border border-danger-solid/30 text-danger-solid text-[12.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs active:scale-[0.99]">
+        <button type="button" onclick="window.resetSemuaDataWarung()" class="flex-1 h-11 px-3 rounded-xl bg-danger-soft-bg hover:bg-danger-solid hover:text-white border border-danger-solid/30 text-danger-solid text-[12.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs active:scale-[0.99]">
           <span class="material-symbols-outlined text-[18px]">delete_forever</span>
-          <span>Kosongkan Seluruh Data (Mulai Warung dari Nol)</span>
+          <span>Kosongkan Seluruh Data (Mulai Dari Nol)</span>
         </button>
       </div>
     </div>
   </div>`;
+
+  let activeTabContent = tabTampilanHtml;
+  if (currentTab === "toko") activeTabContent = tabTokoHtml;
+  if (currentTab === "data") activeTabContent = tabDataHtml;
+
+  return `
+  <div class="flex flex-col w-full gap-3 max-w-4xl mx-auto">
+    <!-- Header Halaman Pengaturan -->
+    <div class="flex items-center justify-between pb-1 border-b border-border-warm-subtle">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-lg bg-primary text-on-primary flex items-center justify-center shrink-0 shadow-xs">
+          <span class="material-symbols-outlined text-[19px]">tune</span>
+        </div>
+        <div>
+          <h1 class="text-[15.5px] font-bold text-text-primary-ink">Pengaturan Aplikasi</h1>
+          <p class="text-[11px] text-text-muted-ink">Sesuaikan warna tema, profil toko, dan pengelolaan data</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tombol Tab Navigasi Pengaturan Khusus Layar Komputer (md:grid) -->
+    <div class="hidden md:grid grid-cols-3 gap-1.5 p-1 bg-surface-sand rounded-xl border border-border-warm">
+      <button
+        type="button"
+        onclick="window.pindahTabPengaturan('tampilan')"
+        class="h-9 rounded-lg text-[12px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          currentTab === "tampilan"
+            ? "bg-primary text-on-primary shadow-xs"
+            : "text-text-muted-ink hover:text-text-primary-ink hover:bg-surface-container-warm"
+        }"
+      >
+        <span class="material-symbols-outlined text-[16px]">palette</span>
+        <span>Tampilan & Warna</span>
+      </button>
+
+      <button
+        type="button"
+        onclick="window.pindahTabPengaturan('toko')"
+        class="h-9 rounded-lg text-[12px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          currentTab === "toko"
+            ? "bg-primary text-on-primary shadow-xs"
+            : "text-text-muted-ink hover:text-text-primary-ink hover:bg-surface-container-warm"
+        }"
+      >
+        <span class="material-symbols-outlined text-[16px]">storefront</span>
+        <span>Profil Toko</span>
+      </button>
+
+      <button
+        type="button"
+        onclick="window.pindahTabPengaturan('data')"
+        class="h-9 rounded-lg text-[12px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+          currentTab === "data"
+            ? "bg-primary text-on-primary shadow-xs"
+            : "text-text-muted-ink hover:text-text-primary-ink hover:bg-surface-container-warm"
+        }"
+      >
+        <span class="material-symbols-outlined text-[16px]">cleaning_services</span>
+        <span>Reset Data</span>
+      </button>
+    </div>
+
+    <!-- Konten Tab Aktif -->
+    <div class="mt-1">
+      ${activeTabContent}
+    </div>
+  </div>`;
+}
+
+// Handler Pilih Tema Warna
+window.pilihTemaWarna = (themeId) => {
+  state.selectedThemeId = themeId;
+  state.selectedCustomColor = "";
+  applyTheme(themeId);
+  render();
+};
+
+window.pilihWarnaKustom = (hex) => {
+  state.selectedThemeId = "custom";
+  state.selectedCustomColor = hex;
+  applyTheme("custom", hex);
+  render();
 };
 
 window.resetSemuaDataWarung = async () => {
   const confirm1 = confirm(
-    "⚠️ PERINGATAN KOSONGKAN DATA:\n\nApakah Anda yakin ingin MENGOSONGKAN SELURUH DATA toko di Firebase?\n\n• Semua produk / barang dagangan akan dihapus\n• Semua riwayat transaksi kasir akan dihapus\n• Semua catatan pengeluaran & mutasi stok akan dihapus\n\nToko Dani akan bersih 100% dan siap diisi oleh Ibu dari nol."
+    "⚠️ PERINGATAN KOSONGKAN DATA:\n\nApakah Anda yakin ingin MENGOSONGKAN SELURUH DATA toko di Firebase?\n\n• Semua produk / barang dagangan akan dihapus\n• Semua riwayat transaksi kasir akan dihapus\n• Semua catatan pengeluaran & mutasi stok akan dihapus\n\nToko Dani akan bersih 100% dan siap diisi oleh Ibu dari nol.",
   );
   if (!confirm1) return;
 
-  const konfirmasi = prompt("Ketik kata 'KOSONGKAN' dengan huruf besar untuk konfirmasi:");
+  const konfirmasi = prompt(
+    "Ketik kata 'KOSONGKAN' dengan huruf besar untuk konfirmasi:",
+  );
   if (konfirmasi !== "KOSONGKAN") {
     return alert("Penghapusan dibatalkan. Kata konfirmasi tidak cocok.");
   }
@@ -2868,7 +3920,9 @@ window.resetSemuaDataWarung = async () => {
     state.busy = false;
 
     window.tutupModalRoot();
-    alert("✅ SUKSES! Seluruh data di Firebase telah bersih dikosongkan.\n\nToko Dani sekarang 100% siap digunakan oleh Ibu di warung!");
+    alert(
+      "✅ SUKSES! Seluruh data di Firebase telah bersih dikosongkan.\n\nToko Dani sekarang 100% siap digunakan oleh Ibu di warung!",
+    );
     render();
   } catch (err) {
     state.busy = false;
@@ -2879,7 +3933,7 @@ window.resetSemuaDataWarung = async () => {
 
 window.resetHanyaTransaksi = async () => {
   const confirm1 = confirm(
-    "Apakah Anda ingin MENGOSONGKAN RIWAYAT TRANSAKSI & KEUANGAN?\n(Barang dagangan tetap tersimpan, hanya riwayat penjualan kasir & pengeluaran yang direset ke 0)."
+    "Apakah Anda ingin MENGOSONGKAN RIWAYAT TRANSAKSI & KEUANGAN?\n(Barang dagangan tetap tersimpan, hanya riwayat penjualan kasir & pengeluaran yang direset ke 0).",
   );
   if (!confirm1) return;
 
@@ -2921,12 +3975,16 @@ window.simpanPengaturan = async () => {
   state.settings.storeName = storeName;
   state.settings.address = address;
   state.settings.receiptFooter = receiptFooter;
+  if (state.selectedThemeId) {
+    state.settings.themeId = state.selectedThemeId;
+    state.settings.customColor = state.selectedCustomColor || "";
+  }
 
   try {
     await setDoc(doc(db, "settings", "main"), state.settings, { merge: true });
   } catch (_) {}
 
-  toast("Pengaturan berhasil disimpan!");
+  toast("Pengaturan & tema berhasil disimpan!");
   window.tutupModalRoot();
   updateTopBar();
   render();
@@ -2973,6 +4031,12 @@ function render() {
     case "keuangan":
       pageContent = renderKeuangan();
       break;
+    case "pengaturan":
+      pageContent = renderPengaturanHalaman();
+      break;
+    case "dataset-ai":
+      pageContent = renderDatasetAi();
+      break;
     default:
       pageContent = renderKasir();
   }
@@ -2999,7 +4063,9 @@ window.installAplikasiPWA = async () => {
 // Handler Sinkronkan Sekarang
 window.sinkronkanSekarang = async () => {
   if (!navigator.onLine) {
-    return alert("Perangkat masih offline. Hubungkan ke Wi-Fi atau data seluler terlebih dahulu.");
+    return alert(
+      "Perangkat masih offline. Hubungkan ke Wi-Fi atau data seluler terlebih dahulu.",
+    );
   }
 
   const syncBtn = $("#btn-sync-modal");
@@ -3021,6 +4087,8 @@ window.sinkronkanSekarang = async () => {
       query,
       where,
       serverTimestamp,
+      auth,
+      signInAnonymously,
       onProgress: (successCount, total) => {
         toast(`Tersinkron: ${successCount}/${total}`, "sync");
       },
@@ -3030,11 +4098,17 @@ window.sinkronkanSekarang = async () => {
     updateTopBar();
 
     if (result.successCount > 0) {
-      toast(`✅ Berhasil menyinkronkan ${result.successCount} transaksi ke server!`, "cloud_done");
+      toast(
+        `✅ Berhasil menyinkronkan ${result.successCount} transaksi ke server!`,
+        "cloud_done",
+      );
       // Muat ulang data terbaru
       await loadAll();
     } else if (result.failCount > 0) {
-      toast(`Gagal mengirim ${result.failCount} transaksi. Akan dicoba lagi otomatis.`, "warning");
+      toast(
+        `Gagal mengirim ${result.failCount} transaksi. Akan dicoba lagi otomatis.`,
+        "warning",
+      );
     } else {
       toast("Semua data transaksi sudah tersinkron rapi.", "check_circle");
     }
@@ -3060,7 +4134,10 @@ window.bukaModalAntreanOffline = async () => {
 
   await updateOfflineTransactionsStatus();
   const list = state.offlineTransactions || [];
-  const pending = list.filter((t) => t.syncStatus === "Menunggu dikirim" || t.syncStatus === "Gagal dikirim");
+  const pending = list.filter(
+    (t) =>
+      t.syncStatus === "Menunggu dikirim" || t.syncStatus === "Gagal dikirim",
+  );
 
   const rowsHtml = list.length
     ? list
@@ -3093,9 +4170,12 @@ window.bukaModalAntreanOffline = async () => {
             </div>
             ${
               t.lastError
-                ? `<div class="text-[11px] text-danger-solid bg-danger-soft-bg p-1.5 rounded-lg flex items-center gap-1 font-medium">
-                    <span class="material-symbols-outlined text-[14px]">warning</span>
-                    <span>${esc(t.lastError)}</span>
+                ? `<div class="text-[11px] text-danger-solid bg-danger-soft-bg p-1.5 rounded-lg flex items-center justify-between gap-1 font-medium">
+                    <div class="flex items-center gap-1 min-w-0">
+                      <span class="material-symbols-outlined text-[14px] shrink-0">warning</span>
+                      <span class="truncate">${esc(t.lastError)}</span>
+                    </div>
+                    <button type="button" class="text-[10.5px] text-danger-solid underline font-bold shrink-0 hover:opacity-80 cursor-pointer ml-1" onclick="window.hapusTransaksiOffline('${t.id}')">Hapus</button>
                   </div>`
                 : ""
             }
@@ -3142,7 +4222,9 @@ window.bukaModalAntreanOffline = async () => {
           id="btn-sync-modal"
           onclick="window.sinkronkanSekarang()"
           class="h-9 px-3 rounded-xl bg-primary hover:opacity-95 text-on-primary text-[12px] font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer ${
-            !state.isOnline || !pending.length ? "opacity-60 cursor-not-allowed" : ""
+            !state.isOnline || !pending.length
+              ? "opacity-60 cursor-not-allowed"
+              : ""
           }"
           ${!state.isOnline || !pending.length ? "disabled" : ""}
         >
@@ -3163,6 +4245,20 @@ window.bukaModalAntreanOffline = async () => {
       </div>
     </div>
   </div>`;
+};
+
+// Handler Hapus Transaksi Tertunda/Gagal dari Antrean Offline
+window.hapusTransaksiOffline = async (id) => {
+  if (!confirm("Hapus transaksi ini dari antrean offline?")) return;
+  try {
+    await deleteOfflineTransaction(id);
+    await updateOfflineTransactionsStatus();
+    updateTopBar();
+    toast("Transaksi berhasil dihapus dari antrean offline", "delete");
+    window.bukaModalAntreanOffline();
+  } catch (err) {
+    alert("Gagal menghapus antrean: " + err.message);
+  }
 };
 
 // Global Event Listeners for Bottom Navigation & PWA Initializer
@@ -3188,7 +4284,10 @@ document.addEventListener("DOMContentLoaded", () => {
         // Otomatis sinkronkan transaksi tertunda
         window.sinkronkanSekarang();
       } else {
-        toast("Aplikasi beralih ke mode OFFLINE. Transaksi tetap tersimpan aman.", "cloud_off");
+        toast(
+          "Aplikasi beralih ke mode OFFLINE. Transaksi tetap tersimpan aman.",
+          "cloud_off",
+        );
       }
     },
     onInstallableChange: (canInstall) => {

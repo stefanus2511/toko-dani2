@@ -1,3 +1,10 @@
+:root {
+  --color-primary: #00652c;
+  --color-primary-container: #15803d;
+  --color-badge-bg: #dcfce7;
+  --color-badge-text: #14532d;
+}
+
 @layer base {
   html,
   body {
@@ -423,8 +430,8 @@ textarea,
   textarea:hover,
   .input-box-wrapper:not(#pos-search-wrapper):hover {
     animation: inputJigglyHover 0.35s var(--jiggle-curve) forwards !important;
-    border-color: #00652c !important;
-    box-shadow: 0 3px 10px rgba(0, 101, 44, 0.1) !important;
+    border-color: var(--color-primary, #00652c) !important;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08) !important;
   }
 }
 
@@ -455,8 +462,8 @@ select:focus,
 textarea:focus,
 .input-box-wrapper:not(#pos-search-wrapper):focus-within {
   transform: translateY(-2px) !important;
-  border-color: #00652c !important;
-  box-shadow: 0 4px 12px rgba(0, 101, 44, 0.14) !important;
+  border-color: var(--color-primary, #00652c) !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12) !important;
 }
 
 #pos-search-wrapper:focus-within {
@@ -496,10 +503,10 @@ textarea:focus,
 
 /* Active State Pill: Naik halus tanpa rotasi */
 .nav-tab-item.active .nav-icon-box {
-  background-color: #dcfce7;
-  color: #00652c;
+  background-color: var(--color-badge-bg, #dcfce7);
+  color: var(--color-primary, #00652c);
   transform: translateY(-2px);
-  box-shadow: 0 3px 10px rgba(0, 101, 44, 0.12);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.1);
 }
 
 /* Active Icon Bounce Animation (Murni scale & translateY, tanpa rotasi) */
@@ -526,7 +533,7 @@ textarea:focus,
 }
 
 .nav-tab-item.active .nav-label {
-  color: #00652c;
+  color: var(--color-primary, #00652c);
   font-weight: 800;
   transform: scale(1.05);
 }
@@ -539,7 +546,7 @@ textarea:focus,
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background-color: #00652c;
+  background-color: var(--color-primary, #00652c);
   opacity: 0;
   transform: scale(0);
   transition: all 0.22s var(--smooth-curve);
@@ -594,5 +601,15 @@ textarea:focus,
   .receipt-table td,
   .receipt-table th {
     padding: 2px 0;
+  }
+}
+
+/* ========================================================
+   RESPONSIVE GUARD: Paksa Navigasi Desktop Selalu Sembunyi di HP
+   ======================================================== */
+@media (max-width: 767.98px) {
+  #desktop-nav,
+  #desktop-nav-settings {
+    display: none !important;
   }
 }

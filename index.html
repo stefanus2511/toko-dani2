@@ -12,8 +12,8 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Toko Dani" />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=2" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png?v=2" />
     <title>Toko Dani · Kasir & Manajemen Toko</title>
 
     <!-- Google Fonts & Icons -->
@@ -36,8 +36,8 @@
         theme: {
           extend: {
             colors: {
-              "green-badge-text": "#14532d",
-              "cash-chip-active": "#166534",
+              "green-badge-text": "var(--color-badge-text, #14532d)",
+              "cash-chip-active": "var(--color-primary-container, #166534)",
               "error-container": "#ffdad6",
               "surface-sand": "#f5f1e9",
               secondary: "#ac3400",
@@ -54,8 +54,8 @@
               background: "#fbf9f5",
               "text-muted-ink": "#57534e",
               "tertiary-container": "#b45309",
-              primary: "#00652c",
-              "green-badge-bg": "#dcfce7",
+              primary: "var(--color-primary, #00652c)",
+              "green-badge-bg": "var(--color-badge-bg, #dcfce7)",
               "secondary-fixed-dim": "#ffb59d",
               "on-secondary-container": "#5d1900",
               "surface-container-warm": "#ede7dc",
@@ -76,17 +76,17 @@
               "secondary-fixed": "#ffdbd0",
               "danger-solid": "#dc2626",
               "on-secondary-fixed": "#390c00",
-              "primary-container": "#15803d",
+              "primary-container": "var(--color-primary-container, #15803d)",
               "on-background": "#1f1b17",
               "surface-container-highest": "#eae1da",
               "tertiary-fixed-dim": "#ffb68e",
               "surface-dim": "#e2d8d2",
-              "green-fresh-vibrant": "#16a34a",
+              "green-fresh-vibrant": "var(--color-primary, #16a34a)",
               outline: "#8a8175",
               "danger-soft-bg": "#fee2e2",
               "on-primary-container": "#d3ffd5",
               "primary-fixed": "#95f8a7",
-              "surface-tint": "#006d30",
+              "surface-tint": "var(--color-primary, #006d30)",
               "on-secondary": "#ffffff",
               "on-primary-fixed": "#00210a",
               "inverse-on-surface": "#f9efe8",
@@ -159,8 +159,19 @@
         class="h-16 px-margin-mobile md:px-6 max-w-7xl mx-auto flex items-center justify-between"
       >
         <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Tombol Kembali Khusus Halaman Pengaturan -->
+          <button
+            type="button"
+            id="btn-back-header"
+            onclick="window.kembaliDariPengaturan()"
+            class="hidden w-8 h-8 rounded-full bg-surface-sand hover:bg-surface-container-warm border border-border-warm flex items-center justify-center text-text-primary-ink transition-transform active:scale-95 shrink-0 cursor-pointer shadow-2xs"
+            title="Kembali ke Halaman Utama"
+          >
+            <span class="material-symbols-outlined text-[19px]">arrow_back</span>
+          </button>
           <div
             class="w-8 h-8 rounded-lg bg-primary text-on-primary flex items-center justify-center font-bold text-[14px] shadow-sm shrink-0"
+            id="header-app-logo"
           >
             TD
           </div>
@@ -189,6 +200,7 @@
         </div>
 
         <!-- DESKTOP TOP NAVIGATION (Hanya tampil di layar Komputer & Tablet) -->
+        <!-- 1. Navigasi Desktop Halaman Utama -->
         <nav
           id="desktop-nav"
           class="hidden md:flex items-center gap-1 bg-surface-sand/80 p-1 rounded-full border border-border-warm-subtle shadow-xs"
@@ -237,6 +249,51 @@
             >
             <span>Keuangan</span>
           </button>
+          <button
+            type="button"
+            class="desktop-nav-item px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-sand/80 flex items-center gap-1.5 transition-all cursor-pointer"
+            data-path="dataset-ai"
+            onclick="window.pindahHalaman('dataset-ai')"
+          >
+            <span class="material-symbols-outlined text-[17px]"
+              >psychology</span
+            >
+            <span>AI Produk</span>
+          </button>
+        </nav>
+
+        <!-- 2. Navigasi Desktop Khusus Saat di Halaman Pengaturan -->
+        <nav
+          id="desktop-nav-settings"
+          class="hidden items-center gap-1 bg-surface-sand/80 p-1 rounded-full border border-border-warm-subtle shadow-xs"
+        >
+          <button
+            type="button"
+            class="desktop-setting-item active px-3.5 py-1.5 rounded-full text-[12.5px] font-bold bg-primary text-on-primary shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+            data-setting-tab="tampilan"
+            onclick="window.pindahTabPengaturan('tampilan')"
+          >
+            <span class="material-symbols-outlined text-[17px]">palette</span>
+            <span>Tampilan & Warna</span>
+          </button>
+          <button
+            type="button"
+            class="desktop-setting-item px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-sand/80 flex items-center gap-1.5 transition-all cursor-pointer"
+            data-setting-tab="toko"
+            onclick="window.pindahTabPengaturan('toko')"
+          >
+            <span class="material-symbols-outlined text-[17px]">storefront</span>
+            <span>Profil Toko</span>
+          </button>
+          <button
+            type="button"
+            class="desktop-setting-item px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold text-on-surface-variant hover:text-on-surface hover:bg-surface-sand/80 flex items-center gap-1.5 transition-all cursor-pointer"
+            data-setting-tab="data"
+            onclick="window.pindahTabPengaturan('data')"
+          >
+            <span class="material-symbols-outlined text-[17px]">cleaning_services</span>
+            <span>Reset Data</span>
+          </button>
         </nav>
 
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -275,8 +332,9 @@
 
           <button
             type="button"
-            class="w-8 h-8 rounded-full bg-surface-sand border border-border-warm-subtle flex items-center justify-center text-text-primary-ink shadow-2xs hover:bg-surface-container-warm active:scale-95 transition-transform cursor-pointer"
-            onclick="window.bukaPengaturanToko()"
+            class="desktop-nav-item w-8 h-8 rounded-full bg-surface-sand border border-border-warm-subtle flex items-center justify-center text-text-primary-ink shadow-2xs hover:bg-surface-container-warm active:scale-95 transition-transform cursor-pointer"
+            data-path="pengaturan"
+            onclick="window.pindahHalaman('pengaturan')"
             title="Pengaturan Toko"
           >
             <span class="material-symbols-outlined text-[17px]">settings</span>
@@ -307,7 +365,8 @@
       class="md:hidden fixed bottom-0 w-full z-40 pb-safe bg-surface/94 backdrop-blur-xl border-t border-border-warm-subtle/80 shadow-[0_-2px_10px_rgba(41,37,36,0.03)]"
       id="bottom-nav"
     >
-      <div class="flex justify-around items-center h-16 px-1">
+      <!-- Navigasi Utama Aplikasi -->
+      <div class="flex justify-around items-center h-16 px-1" id="nav-mode-main">
         <a
           class="nav-tab-item active flex flex-col items-center justify-center flex-1 py-1 cursor-pointer"
           data-path="kasir"
@@ -356,6 +415,50 @@
           </div>
           <span class="nav-label">Keuangan</span>
         </a>
+        <a
+          class="nav-tab-item flex flex-col items-center justify-center flex-1 py-1 cursor-pointer"
+          data-path="dataset-ai"
+          onclick="window.pindahHalaman('dataset-ai')"
+        >
+          <div class="nav-icon-box">
+            <span class="material-symbols-outlined text-[23px]">psychology</span>
+          </div>
+          <span class="nav-label">AI</span>
+        </a>
+      </div>
+
+      <!-- Navigasi Khusus Halaman Pengaturan (Tampilan, Toko, Data & Reset) -->
+      <div class="hidden justify-around items-center h-16 px-1" id="nav-mode-settings">
+        <a
+          class="nav-tab-item active flex flex-col items-center justify-center flex-1 py-1 cursor-pointer"
+          data-setting-tab="tampilan"
+          onclick="window.pindahTabPengaturan('tampilan')"
+        >
+          <div class="nav-icon-box">
+            <span class="material-symbols-outlined text-[23px]">palette</span>
+          </div>
+          <span class="nav-label">Tampilan</span>
+        </a>
+        <a
+          class="nav-tab-item flex flex-col items-center justify-center flex-1 py-1 cursor-pointer"
+          data-setting-tab="toko"
+          onclick="window.pindahTabPengaturan('toko')"
+        >
+          <div class="nav-icon-box">
+            <span class="material-symbols-outlined text-[23px]">storefront</span>
+          </div>
+          <span class="nav-label">Profil Toko</span>
+        </a>
+        <a
+          class="nav-tab-item flex flex-col items-center justify-center flex-1 py-1 cursor-pointer"
+          data-setting-tab="data"
+          onclick="window.pindahTabPengaturan('data')"
+        >
+          <div class="nav-icon-box">
+            <span class="material-symbols-outlined text-[23px]">cleaning_services</span>
+          </div>
+          <span class="nav-label">Reset Data</span>
+        </a>
       </div>
     </nav>
 
@@ -378,6 +481,6 @@
     <!-- PRINT ROOT -->
     <div id="print-root" class="hidden"></div>
 
-    <script type="module" src="app.js?v=20261115-10"></script>
+    <script type="module" src="app.js?v=20261127-01"></script>
   </body>
 </html>

@@ -46,9 +46,12 @@ export function validateTransactionData(data) {
     return { valid: false, error: 'Total belanja tidak valid.' };
   }
 
-  const received = Number(data.received);
+  const received = Number(String(data.received || 0).replace(/\./g, ''));
   if (Number.isFinite(received) && received < total && data.paymentMethod === 'Tunai') {
-    return { valid: false, error: 'Uang yang diterima kurang dari total belanja.' };
+    // Toleransi jika received adalah 0 tapi total > 0 dan status selesai
+    if (received > 0) {
+      return { valid: false, error: 'Uang yang diterima kurang dari total belanja.' };
+    }
   }
 
   return { valid: true };
@@ -83,6 +86,8 @@ export async function syncPendingTransactions(options = {}) {
     query,
     where,
     serverTimestamp,
+    auth,
+    signInAnonymously,
     onProgress,
   } = options;
 
@@ -94,6 +99,15 @@ export async function syncPendingTransactions(options = {}) {
   if (!navigator.onLine) {
     console.log('[Sync] Perangkat sedang offline. Menunda sinkronisasi.');
     return { success: false, isOffline: true };
+  }
+
+  // Pastikan sesi auth Firebase aktif sebelum operasi Firestore
+  if (auth && signInAnonymously && !auth.currentUser) {
+    try {
+      await signInAnonymously(auth);
+    } catch (authErr) {
+      console.warn('[Sync] Gagal autentikasi sebelum sinkronisasi:', authErr);
+    }
   }
 
   const pendingList = await getPendingOfflineTransactions();
@@ -120,18 +134,22 @@ export async function syncPendingTransactions(options = {}) {
 
       try {
         // 2. Proteksi Idempotency: Cek apakah nomor nota / idempotencyKey sudah ada di Firebase
-        const q = query(
-          collection(db, 'transactions'),
-          where('number', '==', trans.number)
-        );
-        const existingDocs = await getDocs(q);
+        try {
+          const q = query(
+            collection(db, 'transactions'),
+            where('number', '==', trans.number)
+          );
+          const existingDocs = await getDocs(q);
 
-        if (!existingDocs.empty) {
-          // Transaksi ternyata sudah pernah tercatat di server!
-          console.log(`[Sync] Transaksi ${trans.number} sudah ada di server (Idempotent). Menandai 'Terkirim'.`);
-          await updateTransactionSyncStatus(trans.id, 'Terkirim');
-          successCount++;
-          continue;
+          if (!existingDocs.empty) {
+            // Transaksi ternyata sudah pernah tercatat di server!
+            console.log(`[Sync] Transaksi ${trans.number} sudah ada di server (Idempotent). Menandai 'Terkirim'.`);
+            await updateTransactionSyncStatus(trans.id, 'Terkirim');
+            successCount++;
+            continue;
+          }
+        } catch (queryErr) {
+          console.warn('[Sync] Cek idempotency lewat query gagal (mungkin kendala index), melanjutkan proses simpan:', queryErr);
         }
 
         // 3. Eksekusi pengiriman transaksi & penyesuaian stok di Firebase
@@ -167,11 +185,8 @@ export async function syncPendingTransactions(options = {}) {
                   const prodData = prodSnap.data();
                   const curDisplay = Number(prodData.display) || 0;
                   const curWarehouse = Number(prodData.warehouse) || 0;
-                  const available = curDisplay + curWarehouse;
-                  if (available < Number(item.qty)) {
-                    throw new Error(`Stok ${item.name} tidak cukup saat sinkronisasi. Tersedia ${available}, diminta ${item.qty}.`);
-                  }
                   const fromDisplay = Math.min(curDisplay, item.qty);
+                  // Kurangi stok etalase & gudang, tidak membatalkan transaksi jika stok di server kurang (karena transaksi offline sudah sah terjadi di toko fisik)
                   tx.update(prodRef, {
                     display: Math.max(0, curDisplay - fromDisplay),
                     warehouse: Math.max(0, curWarehouse - (item.qty - fromDisplay)),

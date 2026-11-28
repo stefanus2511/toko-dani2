@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      name="viewport"
+    />
+    <meta name="theme-color" content="#00652c" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=2" />
+    <title>Pelatih AI Produk · Toko Dani</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400..700,0..1,-50..200"
+      rel="stylesheet"
+    />
+
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              primary: "var(--color-primary, #00652c)",
+              "primary-container": "var(--color-primary-container, #15803d)",
+              "green-badge-bg": "var(--color-badge-bg, #dcfce7)",
+              "green-badge-text": "var(--color-badge-text, #14532d)",
+              "on-primary": "#ffffff",
+              surface: "#fbf9f5",
+              "surface-cream": "#fbf9f5",
+              "surface-sand": "#f5f1e9",
+              "surface-container-warm": "#ede7dc",
+              "surface-container-lowest": "#ffffff",
+              "border-warm": "#d6cec2",
+              "border-warm-subtle": "#e8e2d8",
+              "text-primary-ink": "#292524",
+              "text-muted-ink": "#57534e",
+              "danger-solid": "#dc2626",
+              "danger-soft-bg": "#fee2e2",
+            },
+            fontFamily: {
+              sans: ["Plus Jakarta Sans", "sans-serif"],
+            },
+          },
+        },
+      };
+    </script>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="bg-surface text-text-primary-ink min-h-screen font-sans antialiased">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-40 bg-surface/95 backdrop-blur-md border-b border-border-warm-subtle">
+      <div class="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <a
+            href="./index.html"
+            class="w-9 h-9 rounded-full bg-surface-sand hover:bg-surface-container-warm border border-border-warm flex items-center justify-center text-text-primary-ink shrink-0 transition-transform active:scale-95"
+            title="Kembali ke Web Kasir"
+          >
+            <span class="material-symbols-outlined text-[20px]">arrow_back</span>
+          </a>
+          <div class="min-w-0">
+            <h1 class="text-[15px] font-extrabold text-text-primary-ink truncate flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-primary text-[20px]">psychology</span>
+              <span>Pelatih AI Produk (Di Luar Kasir)</span>
+            </h1>
+            <p class="text-[11px] text-text-muted-ink truncate">Ambil foto barang agar kasir bisa mengenali barang otomatis via kamera</p>
+          </div>
+        </div>
+
+        <a
+          href="./index.html"
+          class="h-9 px-3.5 rounded-full bg-primary text-on-primary text-[12px] font-bold flex items-center gap-1.5 shrink-0 shadow-xs hover:opacity-95"
+        >
+          <span class="material-symbols-outlined text-[16px]">point_of_sale</span>
+          <span class="hidden sm:inline">Buka Kasir</span>
+        </a>
+      </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto p-4 pb-16 flex flex-col gap-4">
+      <!-- Status Engine Banner -->
+      <section class="bg-surface-container-lowest rounded-2xl p-4 border border-border-warm-subtle shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-start gap-2.5">
+          <div class="w-10 h-10 rounded-xl bg-green-badge-bg text-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[22px]">neurology</span>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-[14px] font-extrabold text-text-primary-ink">Status Model AI Toko</h2>
+              <span id="ai-engine-badge" class="px-2 py-0.5 rounded-full bg-surface-sand text-text-muted-ink text-[11px] font-bold">Menyiapkan...</span>
+            </div>
+            <p id="ai-summary-text" class="text-[12px] text-text-muted-ink mt-0.5">Memuat daftar produk & foto dataset...</p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          id="btn-train-all"
+          class="h-10.5 px-4 rounded-xl bg-primary text-on-primary font-bold text-[12.5px] flex items-center justify-center gap-1.5 shadow-xs hover:opacity-95 active:scale-95 transition-all cursor-pointer shrink-0"
+        >
+          <span class="material-symbols-outlined text-[18px]">model_training</span>
+          <span>Latih AI Sekarang</span>
+        </button>
+      </section>
+
+      <!-- Progress Bar Training -->
+      <div id="training-progress-box" class="hidden bg-green-badge-bg/60 border border-primary/25 rounded-xl p-3 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between text-[12px] font-bold text-primary">
+          <span id="training-progress-label">Melatih foto produk...</span>
+          <span id="training-progress-pct">0%</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-white/80 overflow-hidden">
+          <div id="training-progress-bar" class="h-full bg-primary transition-all duration-200" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Kolom Kiri: Pilih Produk + Kamera Langsung / Upload -->
+        <section class="lg:col-span-6 bg-surface-container-lowest rounded-2xl p-4 border border-border-warm-subtle shadow-xs flex flex-col gap-3">
+          <h3 class="text-[14px] font-extrabold text-text-primary-ink flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-primary text-[19px]">photo_camera</span>
+            <span>1. Pilih Produk & Tambah Foto</span>
+          </h3>
+
+          <div class="flex flex-col gap-1.5">
+            <label class="text-[12px] font-bold text-text-primary-ink" for="trainer-product-select">Pilih Barang Toko</label>
+            <select id="trainer-product-select" class="w-full h-10.5 px-3 rounded-xl bg-surface-sand border border-border-warm text-[13px] font-semibold">
+              <option value="">Memuat daftar barang...</option>
+            </select>
+            <div id="manual-product-wrap" class="hidden flex gap-1.5 mt-1">
+              <input id="manual-product-name" type="text" placeholder="Tulis nama barang baru..." class="flex-1 h-9.5 px-3 rounded-lg bg-surface-sand border border-border-warm text-[12.5px]">
+            </div>
+          </div>
+
+          <!-- Kamera Live Capture -->
+          <div class="flex flex-col gap-2 bg-surface-sand/60 p-3 rounded-xl border border-border-warm-subtle">
+            <div class="flex items-center justify-between">
+              <span class="text-[12px] font-bold text-text-primary-ink">Kamera Pengambil Sampel & Uji AI</span>
+              <button type="button" id="btn-toggle-cam" class="h-8 px-3 rounded-lg bg-primary text-on-primary text-[11.5px] font-bold flex items-center gap-1 cursor-pointer">
+                <span class="material-symbols-outlined text-[15px]">videocam</span>
+                <span id="btn-toggle-cam-text">Buka Kamera</span>
+              </button>
+            </div>
+
+            <div class="relative w-full aspect-video rounded-xl overflow-hidden bg-stone-900 flex items-center justify-center">
+              <video id="trainer-video" class="w-full h-full object-cover hidden" autoplay playsinline muted></video>
+              <canvas id="trainer-overlay" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+              <div id="cam-placeholder" class="text-stone-400 text-[12px] flex flex-col items-center gap-1 p-4 text-center">
+                <span class="material-symbols-outlined text-[32px]">photo_camera</span>
+                <span>Klik "Buka Kamera" untuk memfoto barang langsung atau menguji AI</span>
+              </div>
+            </div>
+
+            <p id="trainer-live-prediction" class="text-[12px] font-semibold text-text-muted-ink text-center min-h-[18px]">
+              Kamera belum aktif.
+            </p>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" id="btn-capture-one" disabled class="h-10 rounded-xl bg-surface-container-lowest border border-border-warm text-text-primary-ink font-bold text-[12px] flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer">
+                <span class="material-symbols-outlined text-[17px]">camera</span>
+                <span>Ambil 1 Foto</span>
+              </button>
+              <button type="button" id="btn-capture-burst" disabled class="h-10 rounded-xl bg-primary text-on-primary font-bold text-[12px] flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer">
+                <span class="material-symbols-outlined text-[17px]">burst_mode</span>
+                <span>Rekam Cepat (5 Foto)</span>
+              </button>
+            </div>
+            <button type="button" id="btn-test-live" disabled class="h-9.5 rounded-xl bg-green-badge-bg text-green-badge-text border border-primary/25 font-bold text-[12px] flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer">
+              <span class="material-symbols-outlined text-[17px]">visibility</span>
+              <span id="btn-test-live-text">Uji Deteksi AI Live (Mati)</span>
+            </button>
+          </div>
+
+          <!-- Upload dari Galeri -->
+          <label class="flex items-center justify-center h-20 rounded-xl border-2 border-dashed border-primary/40 bg-primary/5 text-primary cursor-pointer hover:bg-primary/10 transition-colors">
+            <input id="trainer-file-input" type="file" accept="image/*" multiple class="hidden" />
+            <span class="flex items-center gap-2 text-[12.5px] font-bold">
+              <span class="material-symbols-outlined text-[22px]">upload_file</span>
+              <span>Atau Pilih Foto dari Galeri / Komputer</span>
+            </span>
+          </label>
+          <p class="text-[11px] text-text-muted-ink">Tips akurasi tinggi: ambil 5–10 foto per barang dari sudut depan, miring kiri/kanan, dan jarak berbeda.</p>
+        </section>
+
+        <!-- Kolom Kanan: Daftar Dataset Foto Tersimpan -->
+        <section class="lg:col-span-6 flex flex-col gap-3">
+          <div class="bg-surface-container-lowest rounded-2xl p-4 border border-border-warm-subtle shadow-xs">
+            <h3 class="text-[14px] font-extrabold text-text-primary-ink flex items-center gap-1.5 mb-2">
+              <span class="material-symbols-outlined text-primary text-[19px]">collections</span>
+              <span>2. Dataset Foto Tersimpan</span>
+            </h3>
+            <div id="dataset-groups-container" class="flex flex-col gap-3">
+              <p class="text-[12px] text-text-muted-ink py-6 text-center">Memuat foto dataset...</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Toast -->
+    <div id="trainer-toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-stone-900 text-white px-4 py-2 rounded-full text-[12.5px] font-semibold shadow-lg opacity-0 pointer-events-none transition-all"></div>
+
+    <script type="module">
+      import {
+        loadAiDataset,
+        saveAiPhoto,
+        deleteAiPhoto,
+        ensureMobileNetLoaded,
+        ensureYoloLoaded,
+        extractEmbedding,
+        trainDatasetEmbeddings,
+        buildProductPrototypes,
+        matchEmbeddingToPrototypes,
+        captureCompressedPhotoFromVideo,
+        compressImageDataUrl,
+        drawScannerHud,
+        playScanBeep,
+        PRODUCTS_CACHE_DB,
+      } from "./ai-vision.js";
+
+      // Sinkronkan warna tema dari localStorage jika ada
+      const savedCustom = localStorage.getItem("tokodani_custom_color");
+      const themeMap = {
+        emerald: "#00652c",
+        ocean: "#0369a1",
+        indigo: "#4f46e5",
+        warm: "#854d0e",
+        ruby: "#991b1b",
+        slate: "#334155",
+      };
+      const savedThemeId = localStorage.getItem("tokodani_theme") || "emerald";
+      const primaryColor = savedCustom || themeMap[savedThemeId] || "#00652c";
+      document.documentElement.style.setProperty("--color-primary", primaryColor);
+
+      const $ = (s) => document.querySelector(s);
+      const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+      let products = [];
+      let dataset = [];
+      let prototypes = [];
+      let camStream = null;
+      let liveTestActive = false;
+      let liveTestTimer = 0;
+      let liveBusy = false;
+      let yoloModel = null;
+
+      function showToast(msg) {
+        const el = $("#trainer-toast");
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.remove("opacity-0");
+        el.classList.add("opacity-100");
+        setTimeout(() => {
+          el.classList.remove("opacity-100");
+          el.classList.add("opacity-0");
+        }, 2400);
+      }
+
+      async function loadCachedProducts() {
+        return new Promise((resolve) => {
+          if (!("indexedDB" in window)) return resolve([]);
+          try {
+            const req = indexedDB.open(PRODUCTS_CACHE_DB, 1);
+            req.onupgradeneeded = () => {
+              // Jangan ubah schema jika belum ada
+            };
+            req.onsuccess = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains("cached_products")) {
+                db.close();
+                return resolve([]);
+              }
+              const getReq = db.transaction("cached_products", "readonly").objectStore("cached_products").getAll();
+              getReq.onsuccess = () => {
+                db.close();
+                resolve(getReq.result || []);
+              };
+              getReq.onerror = () => {
+                db.close();
+                resolve([]);
+              };
+            };
+            req.onerror = () => resolve([]);
+          } catch (_) {
+            resolve([]);
+          }
+        });
+      }
+
+      function renderProductSelect() {
+        const sel = $("#trainer-product-select");
+        const manualWrap = $("#manual-product-wrap");
+        if (!sel) return;
+
+        const opts = products.map(
+          (p) => `<option value="${esc(p.id)}" data-name="${esc(p.name)}">${esc(p.name)}</option>`
+        );
+        opts.push(`<option value="__manual__">+ Ketik Nama Barang Manual...</option>`);
+        sel.innerHTML = opts.join("");
+
+        const updateManualVisibility = () => {
+          if (sel.value === "__manual__") {
+            manualWrap.classList.remove("hidden");
+          } else {
+            manualWrap.classList.add("hidden");
+          }
+        };
+        sel.onchange = updateManualVisibility;
+        updateManualVisibility();
+      }
+
+      function getSelectedProduct() {
+        const sel = $("#trainer-product-select");
+        if (!sel) return null;
+        if (sel.value === "__manual__") {
+          const manualName = $("#manual-product-name")?.value.trim();
+          if (!manualName) {
+            alert("Mohon ketik nama barang terlebih dahulu.");
+            return null;
+          }
+          const slug = "manual-" + manualName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          return { id: slug, name: manualName };
+        }
+        const opt = sel.options[sel.selectedIndex];
+        return {
+          id: sel.value,
+          name: opt?.dataset?.name || opt?.textContent || "Produk",
+        };
+      }
+
+      function renderDataset() {
+        prototypes = buildProductPrototypes(dataset);
+        const trainedCount = dataset.filter((p) => Array.isArray(p.embedding) && p.embedding.length).length;
+        const untrainedCount = dataset.length - trainedCount;
+
+        const badge = $("#ai-engine-badge");
+        const summary = $("#ai-summary-text");
+        if (badge && summary) {
+          if (!dataset.length) {
+            badge.textContent = "Belum Ada Data";
+            badge.className = "px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold";
+            summary.textContent = "Tambahkan minimal 5 foto per barang lalu klik Latih AI.";
+          } else if (untrainedCount > 0) {
+            badge.textContent = `${untrainedCount} Foto Belum Dilatih`;
+            badge.className = "px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold";
+            summary.textContent = `${dataset.length} foto (${prototypes.length} produk siap, ${untrainedCount} foto menunggu dilatih).`;
+          } else {
+            badge.textContent = "AI Siap Digunakan ✓";
+            badge.className = "px-2 py-0.5 rounded-full bg-green-badge-bg text-green-badge-text text-[11px] font-bold";
+            summary.textContent = `${trainedCount} foto terlatih untuk ${prototypes.length} produk. Kasir siap mendeteksi otomatis!`;
+          }
+        }
+
+        const container = $("#dataset-groups-container");
+        if (!container) return;
+
+        const grouped = dataset.reduce((acc, photo) => {
+          (acc[photo.productId] ||= { id: photo.productId, name: photo.productName, photos: [] }).photos.push(photo);
+          return acc;
+        }, {});
+
+        const groups = Object.values(grouped);
+        if (!groups.length) {
+          container.innerHTML = `<div class="py-10 text-center text-text-muted-ink text-[12px]">Belum ada foto dataset. Pilih barang di sebelah kiri lalu ambil foto atau upload.</div>`;
+          return;
+        }
+
+        container.innerHTML = groups
+          .map((g) => {
+            const trainedInGroup = g.photos.filter((p) => Array.isArray(p.embedding) && p.embedding.length).length;
+            const allTrained = trainedInGroup === g.photos.length;
+            return `
+            <div class="p-3 rounded-xl bg-surface-sand/60 border border-border-warm-subtle flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <h4 class="text-[13px] font-extrabold text-text-primary-ink truncate">${esc(g.name)}</h4>
+                  <span class="text-[11px] font-semibold ${allTrained ? "text-primary" : "text-amber-700"}">
+                    ${g.photos.length} foto · ${allTrained ? "Terlatih ✓" : `${trainedInGroup}/${g.photos.length} terlatih`}
+                  </span>
+                </div>
+              </div>
+              <div class="grid grid-cols-4 sm:grid-cols-5 gap-1.5">
+                ${g.photos
+                  .map(
+                    (photo) => `
+                  <div class="relative aspect-square rounded-lg overflow-hidden bg-surface-cream border ${
+                    Array.isArray(photo.embedding) ? "border-primary/40" : "border-amber-400"
+                  }">
+                    <img src="${photo.dataUrl}" alt="${esc(g.name)}" class="w-full h-full object-cover" />
+                    <button type="button" data-delete-id="${esc(photo.id)}" class="btn-del-photo absolute top-1 right-1 w-5.5 h-5.5 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-danger-solid cursor-pointer">
+                      <span class="material-symbols-outlined text-[13px]">close</span>
+                    </button>
+                  </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>`;
+          })
+          .join("");
+
+        container.querySelectorAll(".btn-del-photo").forEach((btn) => {
+          btn.onclick = async () => {
+            const id = btn.getAttribute("data-delete-id");
+            await deleteAiPhoto(id);
+            dataset = dataset.filter((p) => p.id !== id);
+            renderDataset();
+            showToast("Foto dihapus dari dataset");
+          };
+        });
+      }
+
+      async function runTraining() {
+        const box = $("#training-progress-box");
+        const label = $("#training-progress-label");
+        const pct = $("#training-progress-pct");
+        const bar = $("#training-progress-bar");
+        const btn = $("#btn-train-all");
+
+        const untrained = dataset.filter((p) => !Array.isArray(p.embedding) || !p.embedding.length);
+        if (!dataset.length) {
+          return alert("Tambahkan foto barang terlebih dahulu sebelum melatih AI.");
+        }
+        if (!untrained.length) {
+          showToast("Semua foto sudah terlatih dan siap digunakan!");
+          return;
+        }
+
+        btn.disabled = true;
+        box.classList.remove("hidden");
+        label.textContent = "Memuat mesin AI MobileNet (butuh internet pertama kali)...";
+        pct.textContent = "10%";
+        bar.style.width = "10%";
+
+        try {
+          dataset = await trainDatasetEmbeddings(dataset, (done, total) => {
+            const percent = Math.min(100, Math.round((done / Math.max(1, total)) * 100));
+            label.textContent = `Melatih foto ${done}/${total}...`;
+            pct.textContent = `${percent}%`;
+            bar.style.width = `${percent}%`;
+          });
+          renderDataset();
+          playScanBeep("ai");
+          showToast("Pelatihan AI selesai! Semua foto siap dikenali kasir.");
+        } catch (err) {
+          alert("Gagal melatih AI: " + err.message + "\nPastikan koneksi internet aktif saat pertama kali memuat library AI.");
+        } finally {
+          btn.disabled = false;
+          setTimeout(() => box.classList.add("hidden"), 1200);
+        }
+      }
+
+      async function toggleCamera() {
+        const video = $("#trainer-video");
+        const placeholder = $("#cam-placeholder");
+        const btnText = $("#btn-toggle-cam-text");
+        const predLabel = $("#trainer-live-prediction");
+
+        if (camStream) {
+          liveTestActive = false;
+          clearTimeout(liveTestTimer);
+          camStream.getTracks().forEach((t) => t.stop());
+          camStream = null;
+          video.classList.add("hidden");
+          placeholder.classList.remove("hidden");
+          btnText.textContent = "Buka Kamera";
+          $("#btn-capture-one").disabled = true;
+          $("#btn-capture-burst").disabled = true;
+          $("#btn-test-live").disabled = true;
+          $("#btn-test-live-text").textContent = "Uji Deteksi AI Live (Mati)";
+          predLabel.textContent = "Kamera dimatikan.";
+          const canvas = $("#trainer-overlay");
+          if (canvas) canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
+
+        try {
+          camStream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          });
+        } catch (_) {
+          try {
+            camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+          } catch (err) {
+            return alert("Tidak dapat mengakses kamera: " + err.message);
+          }
+        }
+
+        video.srcObject = camStream;
+        await video.play();
+        video.classList.remove("hidden");
+        placeholder.classList.add("hidden");
+        btnText.textContent = "Tutup Kamera";
+        $("#btn-capture-one").disabled = false;
+        $("#btn-capture-burst").disabled = false;
+        $("#btn-test-live").disabled = false;
+        predLabel.textContent = "Kamera siap. Arahkan barang ke kamera lalu klik Ambil Foto.";
+      }
+
+      async function captureAndSave(count = 1) {
+        const video = $("#trainer-video");
+        const prod = getSelectedProduct();
+        if (!video || !camStream || !prod) return;
+
+        $("#btn-capture-one").disabled = true;
+        $("#btn-capture-burst").disabled = true;
+        let saved = 0;
+
+        for (let i = 0; i < count; i++) {
+          const dataUrl = captureCompressedPhotoFromVideo(video, 480);
+          if (dataUrl) {
+            let embedding = null;
+            try {
+              // Ekstrak embedding langsung jika model sudah termuat
+              embedding = await extractEmbedding(video, null);
+            } catch (_) {}
+
+            const photo = {
+              id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              productId: prod.id,
+              productName: prod.name,
+              dataUrl,
+              embedding,
+              createdAt: Date.now(),
+            };
+            await saveAiPhoto(photo);
+            dataset.push(photo);
+            saved++;
+            playScanBeep("barcode");
+            renderDataset();
+          }
+          if (i < count - 1) {
+            await new Promise((r) => setTimeout(r, 380));
+          }
+        }
+
+        $("#btn-capture-one").disabled = false;
+        $("#btn-capture-burst").disabled = false;
+        showToast(`${saved} foto "${prod.name}" tersimpan!`);
+      }
+
+      async function runLiveTestLoop() {
+        if (!liveTestActive || !camStream || liveBusy) return;
+        liveBusy = true;
+        const video = $("#trainer-video");
+        const canvas = $("#trainer-overlay");
+        const predLabel = $("#trainer-live-prediction");
+
+        try {
+          let boxes = [];
+          if (yoloModel) {
+            try {
+              const res = await yoloModel.predict(video, { conf: 0.45 });
+              boxes = res?.boxes || [];
+            } catch (_) {}
+          }
+
+          const bestBox = boxes.length ? [...boxes].sort((a, b) => b.conf - a.conf)[0] : null;
+          let aiMatch = null;
+
+          if (prototypes.length) {
+            const vec = await extractEmbedding(video, bestBox);
+            aiMatch = matchEmbeddingToPrototypes(vec, prototypes, 0.76);
+          }
+
+          drawScannerHud(canvas, video, boxes, aiMatch);
+
+          if (aiMatch?.matched) {
+            predLabel.innerHTML = `<span class="text-primary font-extrabold">🤖 AI Mengenali: ${esc(aiMatch.best.productName)} (${aiMatch.best.confidencePct}%)</span>`;
+          } else if (aiMatch?.best) {
+            predLabel.innerHTML = `<span class="text-amber-700">Kemiripan rendah: ${esc(aiMatch.best.productName)} (${aiMatch.best.confidencePct}%) — Tambah foto lagi atau arahkan barcode.</span>`;
+          } else if (bestBox) {
+            predLabel.textContent = `YOLO mendeteksi objek: ${bestBox.name} (${Math.round(bestBox.conf * 100)}%)`;
+          } else {
+            predLabel.textContent = prototypes.length
+              ? "Mengarahkan kamera... tahan barang di tengah layar."
+              : "Belum ada produk terlatih. Tambahkan foto & klik Latih AI.";
+          }
+        } catch (err) {
+          predLabel.textContent = "Menunggu mesin AI siap...";
+        } finally {
+          liveBusy = false;
+          if (liveTestActive && camStream) {
+            liveTestTimer = setTimeout(runLiveTestLoop, 450);
+          }
+        }
+      }
+
+      async function toggleLiveTest() {
+        const btnText = $("#btn-test-live-text");
+        const predLabel = $("#trainer-live-prediction");
+        if (liveTestActive) {
+          liveTestActive = false;
+          clearTimeout(liveTestTimer);
+          btnText.textContent = "Uji Deteksi AI Live (Mati)";
+          predLabel.textContent = "Uji deteksi dihentikan.";
+          const canvas = $("#trainer-overlay");
+          if (canvas) canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
+
+        liveTestActive = true;
+        btnText.textContent = "Hentikan Uji Deteksi AI";
+        predLabel.textContent = "Memuat mesin AI (MobileNet + YOLO)...";
+
+        try {
+          await ensureMobileNetLoaded();
+        } catch (err) {
+          liveTestActive = false;
+          btnText.textContent = "Uji Deteksi AI Live (Mati)";
+          return alert("Gagal memuat mesin AI: " + err.message);
+        }
+
+        // Muat YOLO secara opsional di latar belakang
+        ensureYoloLoaded()
+          .then((m) => { yoloModel = m; })
+          .catch(() => {});
+
+        runLiveTestLoop();
+      }
+
+      $("#btn-toggle-cam").onclick = toggleCamera;
+      $("#btn-capture-one").onclick = () => captureAndSave(1);
+      $("#btn-capture-burst").onclick = () => captureAndSave(5);
+      $("#btn-test-live").onclick = toggleLiveTest;
+      $("#btn-train-all").onclick = runTraining;
+
+      $("#trainer-file-input").onchange = async (e) => {
+        const files = [...(e.target.files || [])];
+        if (!files.length) return;
+        const prod = getSelectedProduct();
+        if (!prod) return;
+
+        let added = 0;
+        for (const file of files) {
+          if (!file.type.startsWith("image/")) continue;
+          if (file.size > 8 * 1024 * 1024) {
+            showToast(`Foto ${file.name} terlalu besar (maksimal 8 MB).`);
+            continue;
+          }
+          try {
+            const rawUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(file);
+            });
+            const dataUrl = await compressImageDataUrl(rawUrl, 480);
+            const photo = {
+              id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              productId: prod.id,
+              productName: prod.name,
+              dataUrl,
+              embedding: null,
+              createdAt: Date.now(),
+            };
+            await saveAiPhoto(photo);
+            dataset.push(photo);
+            added++;
+          } catch (err) {
+            showToast(`Foto ${file.name} tidak dapat diproses: ${err.message}`);
+          }
+        }
+        e.target.value = "";
+        renderDataset();
+        showToast(`${added} foto ditambahkan! Klik "Latih AI Sekarang" untuk memproses.`);
+      };
+
+      // Init
+      (async () => {
+        products = await loadCachedProducts();
+        dataset = await loadAiDataset();
+        renderProductSelect();
+        renderDataset();
+      })();
+    </script>
+  </body>
+</html>
